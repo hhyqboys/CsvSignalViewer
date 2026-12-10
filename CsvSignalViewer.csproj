@@ -9,6 +9,11 @@
     <AssemblyName>CsvSignalViewer</AssemblyName>
     <RootNamespace>CsvSignalViewer</RootNamespace>  </PropertyGroup>
 
+  <PropertyGroup Condition=" '$(Configuration)' == 'Release' ">
+    <!-- Release 把调试符号内嵌进 dll，不落地 pdb：安装包收获目录时无需过滤，调试也照常可用 -->
+    <DebugType>embedded</DebugType>
+  </PropertyGroup>
+
   <ItemGroup>
     <!--  示例 CSV 随程序输出，双击即可看到效果  -->
     <None Include="SampleData\*.csv" CopyToOutputDirectory="PreserveNewest" />

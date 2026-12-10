@@ -52,7 +52,9 @@ ViewModels/                  MainViewModel（扫描/分组/配色）、CsvFileVi
 Controls/SeriesChart.cs      自绘曲线控件（网格、图例、量程、拖动平移、降采样 2400 点/条）
 Views/HelpWindow.xaml(.cs)   使用说明页
 Docs/使用说明.md              说明页正文（打包进程序，同时随程序输出）
-installer/                   WiX 安装包工程（Product.wxs + build-msi.ps1）
+installer/                   → 已替换为 CsvSignalViewerSetup（WiX SDK 工程）
+CsvSignalViewer.sln          解决方案：主项目 + 安装包项目
+CsvSignalViewerSetup/        WiX 安装包工程（.wixproj / Product.wxs / License / Resources）
 MainWindow.xaml(.cs)         界面、文件夹选择、Ctrl×5 快捷键
 SampleData/                  10 份模拟 CSV（3 份为测试失败：过温 / 过流 / 堵转）
 tools/generate_samples.py    重新生成示例数据
@@ -60,13 +62,21 @@ tools/generate_samples.py    重新生成示例数据
 
 ## 安装包（MSI）
 
-`installer` 目录是独立的 WiX 工程，与 TestingSoftware 等产品互不冲突（独立 UpgradeCode/ProductCode、独立安装目录 `%ProgramFiles%\CsvSignalViewer`、独立注册表键与快捷方式名「信号绘图」）：
+`CsvSignalViewerSetup` 是 WiX v5 的 SDK 工程（`WixToolset.Sdk/5.0.2`），已加入 `CsvSignalViewer.sln`，在 Visual Studio 里直接编译即可出 MSI，不依赖任何 ps1 脚本：
 
-```powershell
-pwsh -File installer\build-msi.ps1
-```
+1. 打开 `CsvSignalViewer.sln`；
+2. 解决方案平台选 **x64**、配置选 **Release**；
+3. 生成解决方案（或右键 `CsvSignalViewerSetup` → 生成）。
 
-产物：`installer\Output\CsvSignalViewer-1.0.0-x64.msi`（perMachine，需 .NET 8 Desktop Runtime）。
+产物：`CsvSignalViewerSetup\bin\x64\Release\CsvSignalViewerSetup.msi`
+
+工程要点：
+
+- 安装包版本改 `CsvSignalViewerSetup.wixproj` 里的 `<InstallerVersion>`，通过 `$(var.Version)` 注入 `Product.wxs`。
+- 主项目输出用 `HarvestDirectory` 自动收集（含 `Docs`、`SampleData` 子目录），构建前会先以独立进程编译主项目并校验 exe。
+- 与 TestingSoftware 等产品隔离：独立 UpgradeCode / ProductCode、安装到 `%ProgramFiles%\CsvSignalViewer`、开始菜单组与快捷方式均为「信号绘图」。
+- 安装界面用 `WixUI_Minimal`（欢迎 → 许可协议 → 进度 → 完成），许可协议在 `License\License.zh-cn.rtf`。
+- 命令行等价构建：`dotnet build CsvSignalViewerSetup\CsvSignalViewerSetup.wixproj -c Release -p:Platform=x64`。
 
 ## 示例数据
 

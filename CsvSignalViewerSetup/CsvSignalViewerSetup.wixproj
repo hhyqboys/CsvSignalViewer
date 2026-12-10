@@ -1,0 +1,76 @@
+<Project Sdk="WixToolset.Sdk/5.0.2">
+
+  <!-- ============================================================ -->
+  <!-- 安装包版本号：修改此值即可，全项目统一生效                  -->
+  <!-- 格式：主版本.次版本.修订号.构建号                            -->
+  <!-- ============================================================ -->
+  <PropertyGroup>
+    <InstallerVersion>1.0.0</InstallerVersion>
+  </PropertyGroup>
+
+  <!-- 默认平台：未指定或 AnyCPU 时自动使用 x64 -->
+  <PropertyGroup>
+    <Platform Condition=" '$(Platform)' == '' Or '$(Platform)' == 'AnyCPU' ">x64</Platform>
+    <Configuration Condition=" '$(Configuration)' == '' ">Release</Configuration>
+  </PropertyGroup>
+
+  <!-- 统一定义 Version 编译常量，供 Product.wxs 通过 $(var.Version) 引用 -->
+  <PropertyGroup>
+    <DefineConstants>$(DefineConstants);Version=$(InstallerVersion)</DefineConstants>
+  </PropertyGroup>
+
+  <!-- 主项目目标框架（升级主项目框架时同步修改此处与 HarvestDirectory 路径） -->
+  <PropertyGroup>
+    <_MainTargetFramework>net8.0-windows</_MainTargetFramework>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="WixToolset.Heat" Version="5.0.2" />
+    <PackageReference Include="WixToolset.UI.wixext" Version="5.0.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="Resources\CsvSignalViewer.ico" />
+    <None Include="License\License.zh-cn.rtf" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!--
+      项目引用：在 Visual Studio 里建立构建顺序依赖
+      - ReferenceOutputAssembly=false：WiX 只吃文件，不需要程序集
+      - DoNotHarvest=true：不自动收获，改由下方 HarvestDirectory 手动收集
+    -->
+    <ProjectReference Include="..\CsvSignalViewer.csproj">
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <SkipGetTargetFrameworkProperties>true</SkipGetTargetFrameworkProperties>
+      <DoNotHarvest>true</DoNotHarvest>
+    </ProjectReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!--
+      收集主项目输出目录：bin\$(Configuration)\net8.0-windows\
+      文件归入 CsvSignalViewerFiles 组件组，安装到 INSTALLFOLDER（含 Docs、SampleData 子目录）
+      ExcludePdb.xslt 过滤掉 *.pdb（Release 主项目已改为 DebugType=embedded，通常不会有 pdb）
+    -->
+    <HarvestDirectory Include="..\bin\$(Configuration)\$(_MainTargetFramework)\">
+      <ComponentGroupName>CsvSignalViewerFiles</ComponentGroupName>
+      <DirectoryRefId>INSTALLFOLDER</DirectoryRefId>
+      <SuppressRootDirectory>true</SuppressRootDirectory>
+    </HarvestDirectory>
+  </ItemGroup>
+
+  <!--
+    构建前先独立进程编译主项目（Exec 避开 MSBuild 增量缓存导致的“输出目录为空”）
+    编译后校验 exe 是否存在，避免 Heat 对空目录静默跳过
+  -->
+  <Target Name="EnsureCsvSignalViewerBuilt" BeforeTargets="Harvest">
+    <Exec Command="dotnet build ..\CsvSignalViewer.csproj -c $(Configuration) --nologo -v:minimal"
+          WorkingDirectory="$(MSBuildThisFileDirectory)"
+          YieldDuringToolExecution="true" />
+
+    <Error Condition="!Exists('..\bin\$(Configuration)\$(_MainTargetFramework)\CsvSignalViewer.exe')"
+           Text="未找到主项目输出 CsvSignalViewer.exe。&#xA;查找路径：..\bin\$(Configuration)\$(_MainTargetFramework)\CsvSignalViewer.exe&#xA;请检查上方 dotnet build 的编译错误。" />
+  </Target>
+
+</Project>

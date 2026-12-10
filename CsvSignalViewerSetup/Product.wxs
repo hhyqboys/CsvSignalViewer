@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+
+  <!--
+    信号绘图（CsvSignalViewer）安装包定义
+    - Version 来自 .wixproj 的 DefineConstants：$(var.Version)
+    - Scope=perMachine：装到 Program Files，需要管理员权限
+    - UpgradeCode 为本产品独有，MajorUpgrade 只清理自己的旧版本，不与 TestingSoftware 冲突
+  -->
+  <Package Name="信号绘图"
+           Manufacturer="HHYQ"
+           Version="$(var.Version)"
+           UpgradeCode="0DE16DF4-035F-4C12-8A01-A7155D75F93F"
+           Scope="perMachine"
+           Language="2052"
+           Codepage="936">
+
+    <MajorUpgrade DowngradeErrorMessage="已安装更高版本的信号绘图，请先卸载后再安装。" />
+
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="AppIcon.ico" SourceFile="Resources\CsvSignalViewer.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
+
+    <WixVariable Id="WixUILicenseRtf" Value="License\License.zh-cn.rtf" />
+
+    <Feature Id="Main" Title="信号绘图" Level="1">
+      <ComponentGroupRef Id="CsvSignalViewerFiles" />
+      <ComponentRef Id="ApplicationShortcut" />
+      <ComponentRef Id="DesktopShortcut" />
+    </Feature>
+
+    <!-- 欢迎 → 许可协议 → 安装进度 → 完成 -->
+    <ui:WixUI Id="WixUI_Minimal" />
+
+  </Package>
+
+  <!-- 安装目录：Program Files\CsvSignalViewer -->
+  <Fragment>
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="CsvSignalViewer" />
+    </StandardDirectory>
+  </Fragment>
+
+  <Fragment>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="CsvSignalViewer" />
+    </StandardDirectory>
+  </Fragment>
+
+  <Fragment>
+    <StandardDirectory Id="DesktopFolder" />
+  </Fragment>
+
+  <!-- 开始菜单快捷方式 + 卸载入口（注册表 KeyPath 走本产品专属 HKLM 键） -->
+  <Fragment>
+    <ComponentGroup Id="StartMenuShortcuts" Directory="ApplicationProgramsFolder">
+      <Component Id="ApplicationShortcut" Guid="5B9C1D24-3E7F-4B60-9A8C-1D2E3F4A5B67">
+        <Shortcut Id="ApplicationStartMenuShortcut"
+                  Name="信号绘图"
+                  Description="CSV 信号绘图工具"
+                  Target="[INSTALLFOLDER]CsvSignalViewer.exe"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Icon="AppIcon.ico"
+                  IconIndex="0" />
+        <Shortcut Id="UninstallShortcut"
+                  Name="卸载 信号绘图"
+                  Description="卸载信号绘图"
+                  Target="[System64Folder]msiexec.exe"
+                  Arguments="/x [ProductCode]" />
+        <RemoveFolder Id="RemoveApplicationProgramsFolder" On="uninstall" />
+        <RegistryValue Root="HKCU"
+                       Key="Software\CsvSignalViewer"
+                       Name="installed"
+                       Type="integer"
+                       Value="1"
+                       KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+  </Fragment>
+
+  <!-- 桌面快捷方式 -->
+  <Fragment>
+    <ComponentGroup Id="DesktopShortcuts" Directory="DesktopFolder">
+      <Component Id="DesktopShortcut" Guid="3C8E7A19-5D2B-4F46-8B90-2A7C6E1F4D93">
+        <Shortcut Id="DesktopShortcut"
+                  Name="信号绘图"
+                  Description="CSV 信号绘图工具"
+                  Target="[INSTALLFOLDER]CsvSignalViewer.exe"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Icon="AppIcon.ico"
+                  IconIndex="0" />
+        <RegistryValue Root="HKCU"
+                       Key="Software\CsvSignalViewer"
+                       Name="desktopshortcut"
+                       Type="integer"
+                       Value="1"
+                       KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+  </Fragment>
+
+</Wix>

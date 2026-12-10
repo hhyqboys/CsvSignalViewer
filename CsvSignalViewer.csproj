@@ -12,6 +12,9 @@
   <ItemGroup>
     <!--  示例 CSV 随程序输出，双击即可看到效果  -->
     <None Include="SampleData\*.csv" CopyToOutputDirectory="PreserveNewest" />
+    <!--  使用说明（Markdown）编译进程序，同时输出一份便于直接查看  -->
+    <EmbeddedResource Include="Docs\使用说明.md" LogicalName="usage.md" />
+    <None Include="Docs\使用说明.md" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

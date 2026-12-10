@@ -47,7 +47,6 @@ namespace CsvSignalViewer.Controls
         private Rect _plot;
         private bool _hasPlot;
         private Point? _cursor;
-        private HoverZone _hoverZone;
         private bool _dragging;
         private Point _dragStart;
         private double _dragX0;
@@ -181,11 +180,10 @@ namespace CsvSignalViewer.Controls
             double yMax = _viewYMax;
 
             DrawGrid(dc, plot, x0, xSpan, yMin, yMax, dpi);
-            DrawAxisHighlight(dc, plot);
             DrawLegend(dc, list, width, dpi);
             DrawHint(dc, width, dpi);
 
-            // 曲线和事件线都裁剪在绘图区内：放大后超出量程的部分不会画到刻度带或卡片外面
+            // 曲线和事件线都裁剪在绘图区内：平移/复位时超出量程的部分不会画到刻度带或卡片外面
             dc.PushClip(new RectangleGeometry(plot));
 
             foreach (ChartSeries series in list)
@@ -218,81 +216,30 @@ namespace CsvSignalViewer.Controls
             _viewXSpan = Math.Clamp(_viewXSpan, minXSpan, maxXSpan);
 
             double maxX0 = Math.Max(0, _autoMaxTime - _viewXSpan);
-            _viewX0 = Math.Clamp(_viewX0, 0, maxX0);
+            // 向右可多拖一点露出留白，向左不早于 0 s，拖动才有可见反馈（双击复位回到标准视图）
+            double xSlack = _viewXSpan * 0.25;
+            _viewX0 = Math.Clamp(_viewX0, 0, maxX0 + xSlack);
 
             double autoSpan = _autoMax - _autoMin;
             double minYSpan = Math.Max(autoSpan / 2000.0, 1e-6);
 
             _viewYMax = Math.Clamp(_viewYMax, _autoMin + minYSpan, _autoMax);
             _viewYMin = Math.Clamp(_viewYMin, _autoMin, _viewYMax - minYSpan);
+
+            double ySpan = _viewYMax - _viewYMin;
+            double ySlack = ySpan * 0.25;
+            double yLo = _autoMin - ySlack;
+            double yHi = _autoMax + ySlack - ySpan;
+            if (yHi < yLo)
+            {
+                yHi = yLo;
+            }
+
+            _viewYMin = Math.Clamp(_viewYMin, yLo, yHi);
+            _viewYMax = _viewYMin + ySpan;
         }
 
-        // ── 鼠标：滚轮缩放 / 左键拖动 / 双击复位 ─────────────────────────
-
-        protected override void OnMouseWheel(MouseWheelEventArgs e)
-        {
-            base.OnMouseWheel(e);
-            if (!_hasPlot) return;
-
-            Point p = e.GetPosition(this);
-            HoverZone zone = ZoneAt(p);
-            if (zone == HoverZone.None) return;
-
-            double factor = e.Delta > 0 ? 0.8 : 1.25;
-
-            // 光标可能落在轴标签带上，锚点夹回绘图区内
-            double anchorX = Math.Clamp(p.X, _plot.Left, _plot.Right);
-            double anchorY = Math.Clamp(p.Y, _plot.Top, _plot.Bottom);
-
-            bool zoomX;
-            bool zoomY;
-
-            if (zone == HoverZone.XAxis)
-            {
-                // 鼠标在 X 轴（底部时间轴）上：只缩时间轴
-                zoomX = true;
-                zoomY = false;
-            }
-            else if (zone == HoverZone.YAxis)
-            {
-                // 鼠标在 Y 轴（左侧数值轴）上：只缩数值轴
-                zoomX = false;
-                zoomY = true;
-            }
-            else
-            {
-                // 绘图区内：默认缩时间轴，Ctrl 缩数值轴，Shift 两轴同时缩
-                ModifierKeys modifiers = Keyboard.Modifiers;
-                zoomY = modifiers.HasFlag(ModifierKeys.Control);
-                zoomX = !zoomY;
-                if (modifiers.HasFlag(ModifierKeys.Shift))
-                {
-                    zoomX = true;
-                    zoomY = true;
-                }
-            }
-
-            // 以光标位置为锚点缩放
-            if (zoomX)
-            {
-                double tAt = _viewX0 + (anchorX - _plot.Left) / _plot.Width * _viewXSpan;
-                double newXSpan = _viewXSpan * factor;
-                _viewX0 = tAt - (anchorX - _plot.Left) / _plot.Width * newXSpan;
-                _viewXSpan = newXSpan;
-            }
-
-            if (zoomY)
-            {
-                double yAt = _viewYMax - (anchorY - _plot.Top) / _plot.Height * (_viewYMax - _viewYMin);
-                double ySpan = (_viewYMax - _viewYMin) * factor;
-                _viewYMin = yAt - (anchorY - _plot.Top) / _plot.Height * ySpan;
-                _viewYMax = _viewYMin + ySpan;
-            }
-
-            ClampView();
-            e.Handled = true;
-            InvalidateVisual();
-        }
+        // ── 鼠标：左键拖动平移 / 双击复位 ───────────────────────────────
 
         protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
         {
@@ -343,53 +290,18 @@ namespace CsvSignalViewer.Controls
                 return;
             }
 
-            HoverZone zone = ZoneAt(p);
-            _hoverZone = zone;
+            bool inside = p.X >= _plot.Left && p.X <= _plot.Right
+                          && p.Y >= _plot.Top && p.Y <= _plot.Bottom;
 
-            if (zone == HoverZone.None)
+            if (!inside)
             {
                 ClearCursor();
                 return;
             }
 
-            if (zone == HoverZone.Plot)
-            {
-                _cursor = p;
-                Cursor = Cursors.Cross;
-            }
-            else
-            {
-                _cursor = null;
-                Cursor = zone == HoverZone.XAxis ? Cursors.SizeWE : Cursors.SizeNS;
-            }
-
+            _cursor = p;
+            Cursor = Cursors.Cross;
             InvalidateVisual();
-        }
-
-        /// <summary>判断光标落在绘图区、X 轴带还是 Y 轴带。</summary>
-        private HoverZone ZoneAt(Point p)
-        {
-            // 底部时间轴（含刻度标签）
-            bool inXBand = p.X >= _plot.Left - 6 && p.X <= _plot.Right + 2
-                           && p.Y > _plot.Bottom - 1 && p.Y <= ActualHeight;
-
-            // 左侧数值轴（含刻度标签）
-            bool inYBand = p.X >= 0 && p.X < _plot.Left
-                           && p.Y >= _plot.Top - 6 && p.Y <= _plot.Bottom + 2;
-
-            if (inXBand && inYBand)
-            {
-                // 左下角重叠时按横向位置区分
-                return p.X < _plot.Left ? HoverZone.YAxis : HoverZone.XAxis;
-            }
-
-            if (inXBand) return HoverZone.XAxis;
-            if (inYBand) return HoverZone.YAxis;
-
-            bool inside = p.X >= _plot.Left && p.X <= _plot.Right
-                          && p.Y >= _plot.Top && p.Y <= _plot.Bottom;
-
-            return inside ? HoverZone.Plot : HoverZone.None;
         }
 
         protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
@@ -413,26 +325,10 @@ namespace CsvSignalViewer.Controls
 
         private void ClearCursor()
         {
-            if (_cursor == null && _hoverZone == HoverZone.None) return;
+            if (_cursor == null) return;
             _cursor = null;
-            _hoverZone = HoverZone.None;
             Cursor = Cursors.Arrow;
             InvalidateVisual();
-        }
-
-        /// <summary>轴高亮：光标在轴的标签带上时把该轴描粗。</summary>
-        private void DrawAxisHighlight(DrawingContext dc, Rect plot)
-        {
-            Pen pen = new Pen(new SolidColorBrush(Color.FromRgb(0x2F, 0x6F, 0xD0)), 2);
-
-            if (_hoverZone == HoverZone.XAxis)
-            {
-                dc.DrawLine(pen, new Point(plot.Left, plot.Bottom), new Point(plot.Right, plot.Bottom));
-            }
-            else if (_hoverZone == HoverZone.YAxis)
-            {
-                dc.DrawLine(pen, new Point(plot.Left, plot.Top), new Point(plot.Left, plot.Bottom));
-            }
         }
 
         private enum HoverZone
@@ -600,7 +496,7 @@ namespace CsvSignalViewer.Controls
 
         private void DrawHint(DrawingContext dc, double width, double dpi)
         {
-            FormattedText hint = MakeText("X/Y 轴各自滚轮缩放 · 绘图区拖动平移 · 双击复位", 10, new SolidColorBrush(Color.FromRgb(0xA6, 0xB1, 0xC2)), dpi);
+            FormattedText hint = MakeText("按住左键拖动平移 · 双击复位", 10, new SolidColorBrush(Color.FromRgb(0xA6, 0xB1, 0xC2)), dpi);
             dc.DrawText(hint, new Point(Math.Max(12, width - hint.Width - 12), 5));
         }
 

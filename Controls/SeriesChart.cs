@@ -17,7 +17,6 @@ namespace CsvSignalViewer.Controls
         private const double MarginRight = 16;
         private const double MarginTop = 52;
         private const double MarginBottom = 26;
-        private const int MaxPointsPerSeries = 4000;
 
         public static readonly DependencyProperty SeriesProperty = DependencyProperty.Register(
             nameof(Series), typeof(IEnumerable<ChartSeries>), typeof(SeriesChart),
@@ -397,13 +396,11 @@ namespace CsvSignalViewer.Controls
             double ySpan = yMax - yMin;
             double x1 = x0 + xSpan;
 
-            int step = Math.Max(1, count / MaxPointsPerSeries);
-
             StreamGeometry geometry = new StreamGeometry();
             using (StreamGeometryContext ctx = geometry.Open())
             {
                 bool started = false;
-                for (int i = 0; i < count; i += step)
+                for (int i = 0; i < count; i++)
                 {
                     double tx = series.X[i];
                     if (tx < x0 || tx > x1) continue;

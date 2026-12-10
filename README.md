@@ -1,6 +1,6 @@
 # CSV 信号绘图（CsvSignalViewer）
 
-WPF + MVVM 小工具：把 TestingSoftware 实时记录的 CSV 打开看曲线。左侧是目录里的 CSV 列表，勾选后右侧按**单位**自动分成多张图，同一单位的多条信号（不同文件、不同列）叠在一张图上对比。
+WPF + MVVM 小工具：把 TestingSoftware 实时记录的 CSV 打开看曲线。左侧是目录里的 CSV 列表，勾选后右侧按**单位**自动分成多张图，同一单位的多条信号叠在一张图上对比。
 
 ## 运行
 
@@ -49,7 +49,7 @@ Services/CsvLogReader.cs     CSV 解析（引号转义、单位拆分、事件�
 Services/MarkdownView.cs     极简 Markdown → FlowDocument（说明页渲染）
 Services/CtrlHotkey.cs       Ctrl 连按 5 次计数
 ViewModels/                  MainViewModel（扫描/分组/配色）、CsvFileViewModel、ChartGroupViewModel
-Controls/SeriesChart.cs      自绘曲线控件（网格、图例、量程、拖动平移、降采样 2400 点/条）
+Controls/SeriesChart.cs      自绘曲线控件（网格、图例、量程、拖动平移、逐点绘制不抽稀）
 Views/HelpWindow.xaml(.cs)   使用说明页
 Docs/使用说明.md              说明页正文（打包进程序，同时随程序输出）
 installer/                   → 已替换为 CsvSignalViewerSetup（WiX SDK 工程）
@@ -88,5 +88,5 @@ python tools/generate_samples.py
 
 ## 说明
 
-- 曲线用 `StreamGeometry` 折线绘制，单条超过 2400 点按步长抽稀，10 个文件同时打开也不卡。
+- 曲线用 `StreamGeometry` 折线绘制，按原始采样点逐点连线（不抽稀），单文件查看时波形细节完整。
 - 没有引入任何 NuGet 包，离线/内网环境还原无风险。

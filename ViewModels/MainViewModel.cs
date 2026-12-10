@@ -240,7 +240,7 @@ namespace CsvSignalViewer.ViewModels
 
                     foreach (CsvSeriesData series in data.Series)
                     {
-                        string unit = series.Unit.Length > 0 ? series.Unit : "无量纲";
+                        string unit = series.Unit.Length > 0 ? series.Unit : "N/A";
                         if (!groups.TryGetValue(unit, out List<ChartSeries>? list))
                         {
                             list = new List<ChartSeries>();
@@ -280,7 +280,7 @@ namespace CsvSignalViewer.ViewModels
             }
         }
 
-        /// <summary>图表顺序：电流 → 转速 → 温度 → 其它 → 无量纲。</summary>
+        /// <summary>图表顺序：电流 → 转速 → 温度 → 其它 → N/A（无单位）。</summary>
         private static int UnitRank(string unit)
         {
             switch (unit)
@@ -291,7 +291,7 @@ namespace CsvSignalViewer.ViewModels
                     return 1;
                 case "℃":
                     return 2;
-                case "无量纲":
+                case "N/A":
                     return 99;
                 default:
                     return 10;

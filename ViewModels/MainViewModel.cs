@@ -67,21 +67,21 @@ namespace CsvSignalViewer.ViewModels
 
         public string FileCountText => $"{Files.Count} 个文件";
 
-        /// <summary>默认目录：优先程序旁的 SampleData，其次本机实时数据目录，最后“文档”。</summary>
+        /// <summary>
+        /// 默认目录：优先本机 TestingSoftware 实际落盘的 CSV 目录（动态定位，不写死路径），
+        /// 找不到时退回程序旁的 SampleData，最后“文档”。
+        /// </summary>
         private static string ResolveDefaultFolder()
         {
+            string? testingFolder = CsvFolderLocator.FindTestingSoftwareFolder();
+            if (!string.IsNullOrEmpty(testingFolder)) return testingFolder;
+
             string exeDir = AppContext.BaseDirectory;
             string sample = Path.Combine(exeDir, "SampleData");
             if (Directory.Exists(sample)) return sample;
 
             string projectSample = Path.GetFullPath(Path.Combine(exeDir, "..", "..", "..", "SampleData"));
             if (Directory.Exists(projectSample)) return projectSample;
-
-            string realtime = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "TestingSoftware",
-                "RealtimeCsv");
-            if (Directory.Exists(realtime)) return realtime;
 
             return Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
         }

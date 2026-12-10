@@ -11,7 +11,7 @@ dotnet run -c Release
 
 也可以直接用 Visual Studio 2022 打开 `CsvSignalViewer.csproj`（.NET 8 桌面开发工作负载）。
 
-启动时默认目录按顺序查找：程序目录下的 `SampleData`（已配置为随生成复制）→ 工程根 `SampleData` → `%LOCALAPPDATA%\TestingSoftware\RealtimeCsv` → 我的文档。点“选择目录…”可切换到你真实的记录目录。
+启动时不写死任何路径，由 `Services/CsvFolderLocator.cs` 动态定位 TestingSoftware 实际落盘的 CSV 目录：先探测 `%LOCALAPPDATA%` / `%APPDATA%` / 公共文档 / 我的文档下的 `TestingSoftware\RealtimeCsv`，再从注册表卸载项（`DisplayName` 含 TestingSoftware、ElectricControl）取 `InstallLocation` / `DisplayIcon` 并拼 `RealtimeCsv`、`Csv`、`Data`、`Logs` 等常见子目录，最后在 `%LOCALAPPDATA%` 下浅层搜索名为 `RealtimeCsv` 的目录。多个候选取「有 CSV 且最新」的那个；都没找到时退回程序目录 `SampleData` → 工程根 `SampleData` → 我的文档。点“选择目录…”可临时切到别的目录。
 
 ## 功能
 
@@ -46,6 +46,7 @@ App.xaml(.cs)                配色、按钮样式、BoolToVis
 Mvvm/                        ObservableObject、RelayCommand
 Models/ChartModels.cs        ChartSeries（名称/颜色/横纵坐标数组）
 Services/CsvLogReader.cs     CSV 解析（引号转义、单位拆分、事件行过滤）
+Services/CsvFolderLocator.cs 动态定位 TestingSoftware 的 CSV 目录（环境变量目录 + 注册表安装位置 + 浅层搜索，按“有 CSV 且最新”择优）
 Services/MarkdownView.cs     极简 Markdown → FlowDocument（说明页渲染）
 Services/CtrlHotkey.cs       Ctrl 连按 5 次计数
 ViewModels/                  MainViewModel（扫描/分组/配色）、CsvFileViewModel、ChartGroupViewModel

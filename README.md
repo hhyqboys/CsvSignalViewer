@@ -21,6 +21,8 @@ dotnet run -c Release
 - 鼠标移到曲线上：出现竖直虚线，各曲线在光标时间的采样点打标记，并在光标旁浮层显示 `t = x.xxx s` 和每条曲线该时刻的数值（二分查找最近采样点，不做插值，所以读到的都是真实帧值）。
 - 图表事件标注：**每一张图**都会在对应时间画竖直虚线——橙色 `故障触发 0xXXXX · t s`（故障码首次非 0 的帧，故障码为空时回退到历史故障码），红色 `测试失败 · t s`（`事件` 列出现“测试失败”的时刻）；时间轴会自动把事件时刻纳入，不会被截断。
 - 时间轴按文件首帧归零，单位秒；数值轴自动量程（含 6% 余量，平坦信号自动加 ±10% 上下限）。
+- 交互：按住鼠标左键在绘图区拖动可平移该图，双击复位；每张图的视图各自独立（不提供滚轮缩放）。
+- Ctrl 连按 5 次打开「使用说明」页（内容来自 `Docs\使用说明.md`，纯使用说明），Esc 或再连按 5 次关闭。
 - 解析在后台线程执行，勾选变化时用版本号防止旧任务覆盖新结果；单文件解析失败不影响其它文件。
 
 ## 兼容的 CSV 格式
@@ -44,12 +46,27 @@ App.xaml(.cs)                配色、按钮样式、BoolToVis
 Mvvm/                        ObservableObject、RelayCommand
 Models/ChartModels.cs        ChartSeries（名称/颜色/横纵坐标数组）
 Services/CsvLogReader.cs     CSV 解析（引号转义、单位拆分、事件行过滤）
+Services/MarkdownView.cs     极简 Markdown → FlowDocument（说明页渲染）
+Services/CtrlHotkey.cs       Ctrl 连按 5 次计数
 ViewModels/                  MainViewModel（扫描/分组/配色）、CsvFileViewModel、ChartGroupViewModel
-Controls/SeriesChart.cs      自绘曲线控件（网格、图例、量程、降采样 2400 点/条）
-MainWindow.xaml(.cs)         界面与文件夹选择
+Controls/SeriesChart.cs      自绘曲线控件（网格、图例、量程、拖动平移、降采样 2400 点/条）
+Views/HelpWindow.xaml(.cs)   使用说明页
+Docs/使用说明.md              说明页正文（打包进程序，同时随程序输出）
+installer/                   WiX 安装包工程（Product.wxs + build-msi.ps1）
+MainWindow.xaml(.cs)         界面、文件夹选择、Ctrl×5 快捷键
 SampleData/                  10 份模拟 CSV（3 份为测试失败：过温 / 过流 / 堵转）
 tools/generate_samples.py    重新生成示例数据
 ```
+
+## 安装包（MSI）
+
+`installer` 目录是独立的 WiX 工程，与 TestingSoftware 等产品互不冲突（独立 UpgradeCode/ProductCode、独立安装目录 `%ProgramFiles%\CsvSignalViewer`、独立注册表键与快捷方式名「信号绘图」）：
+
+```powershell
+pwsh -File installer\build-msi.ps1
+```
+
+产物：`installer\Output\CsvSignalViewer-1.0.0-x64.msi`（perMachine，需 .NET 8 Desktop Runtime）。
 
 ## 示例数据
 

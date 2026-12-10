@@ -11,6 +11,9 @@ namespace CsvSignalViewer.ViewModels
     public sealed class MainViewModel : ObservableObject
     {
         /// <summary>曲线配色（按线序循环）。</summary>
+        /// <summary>无单位分组的统一名称：空单位与单位本身写成 N/A 的列都归入此组。</summary>
+        private const string NoUnit = "N/A";
+
         private static readonly string[] Palette =
         {
             "#2F6FD0", "#E8590C", "#178FA0", "#8E44AD", "#DFA300", "#2E9E5B",
@@ -240,7 +243,7 @@ namespace CsvSignalViewer.ViewModels
 
                     foreach (CsvSeriesData series in data.Series)
                     {
-                        string unit = series.Unit.Length > 0 ? series.Unit : "N/A";
+                        string unit = NormalizeUnit(series.Unit);
                         if (!groups.TryGetValue(unit, out List<ChartSeries>? list))
                         {
                             list = new List<ChartSeries>();
@@ -280,6 +283,27 @@ namespace CsvSignalViewer.ViewModels
             }
         }
 
+        /// <summary>
+        /// 归一化单位：没有单位（空），或单位本身就写成 N/A、NA、-、— 的列，统一归入 “N/A” 一组。
+        /// </summary>
+        private static string NormalizeUnit(string? unit)
+        {
+            string text = (unit ?? string.Empty).Trim();
+            if (text.Length == 0) return NoUnit;
+
+            switch (text.ToUpperInvariant())
+            {
+                case "N/A":
+                case "NA":
+                case "-":
+                case "--":
+                case "—":
+                    return NoUnit;
+                default:
+                    return text;
+            }
+        }
+
         /// <summary>图表顺序：电流 → 转速 → 温度 → 其它 → N/A（无单位）。</summary>
         private static int UnitRank(string unit)
         {
@@ -291,7 +315,7 @@ namespace CsvSignalViewer.ViewModels
                     return 1;
                 case "℃":
                     return 2;
-                case "N/A":
+                case NoUnit:
                     return 99;
                 default:
                     return 10;

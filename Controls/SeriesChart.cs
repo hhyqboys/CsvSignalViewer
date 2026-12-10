@@ -1,0 +1,791 @@
+using CsvSignalViewer.Models;
+using System.Globalization;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Media;
+
+namespace CsvSignalViewer.Controls
+{
+    /// <summary>
+    /// 轻量曲线图控件：多序列折线、自动量程、秒级时间轴、单位图例、
+    /// 事件标注（测试失败 / 故障触发）、鼠标悬停读数，以及滚轮缩放 + 拖动平移。
+    /// 无第三方依赖，直接 OnRender 绘制。
+    /// </summary>
+    public class SeriesChart : FrameworkElement
+    {
+        private const double MarginLeft = 58;
+        private const double MarginRight = 16;
+        private const double MarginTop = 52;
+        private const double MarginBottom = 26;
+        private const int MaxPointsPerSeries = 4000;
+
+        public static readonly DependencyProperty SeriesProperty = DependencyProperty.Register(
+            nameof(Series), typeof(IEnumerable<ChartSeries>), typeof(SeriesChart),
+            new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender, OnDataChanged));
+
+        public static readonly DependencyProperty UnitProperty = DependencyProperty.Register(
+            nameof(Unit), typeof(string), typeof(SeriesChart),
+            new FrameworkPropertyMetadata(string.Empty, FrameworkPropertyMetadataOptions.AffectsRender));
+
+        public static readonly DependencyProperty MarkersProperty = DependencyProperty.Register(
+            nameof(Markers), typeof(IEnumerable<ChartMarker>), typeof(SeriesChart),
+            new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender, OnDataChanged));
+
+        // 数据全量范围（缩放/平移的边界）
+        private double _autoMin;
+        private double _autoMax;
+        private double _autoMaxTime;
+
+        // 当前视口
+        private double _viewX0;
+        private double _viewXSpan;
+        private double _viewYMin;
+        private double _viewYMax;
+        private bool _viewValid;
+
+        // 鼠标交互
+        private Rect _plot;
+        private bool _hasPlot;
+        private Point? _cursor;
+        private HoverZone _hoverZone;
+        private bool _dragging;
+        private Point _dragStart;
+        private double _dragX0;
+        private double _dragYMin;
+        private double _dragYSpan;
+
+        private readonly List<ChartSeries> _hitSeries = new List<ChartSeries>();
+
+        public IEnumerable<ChartSeries>? Series
+        {
+            get => (IEnumerable<ChartSeries>?)GetValue(SeriesProperty);
+            set => SetValue(SeriesProperty, value);
+        }
+
+        public string Unit
+        {
+            get => (string)GetValue(UnitProperty);
+            set => SetValue(UnitProperty, value);
+        }
+
+        /// <summary>事件标注（测试失败、故障触发），画成贯穿绘图区的竖直虚线。</summary>
+        public IEnumerable<ChartMarker>? Markers
+        {
+            get => (IEnumerable<ChartMarker>?)GetValue(MarkersProperty);
+            set => SetValue(MarkersProperty, value);
+        }
+
+        private static void OnDataChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        {
+            // 换了数据就回到全量视图
+            SeriesChart chart = (SeriesChart)d;
+            chart._viewValid = false;
+        }
+
+        protected override void OnRender(DrawingContext dc)
+        {
+            double width = ActualWidth;
+            double height = ActualHeight;
+            if (width < 120 || height < 90) return;
+
+            double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+
+            dc.DrawRoundedRectangle(
+                new SolidColorBrush(Color.FromRgb(0xFF, 0xFF, 0xFF)),
+                new Pen(new SolidColorBrush(Color.FromRgb(0xE3, 0xE8, 0xEF)), 1),
+                new Rect(0.5, 0.5, width - 1, height - 1),
+                6,
+                6);
+
+            List<ChartSeries> list = Series?.ToList() ?? new List<ChartSeries>();
+            List<ChartMarker> markers = Markers?.ToList() ?? new List<ChartMarker>();
+
+            if (list.Count == 0)
+            {
+                _hasPlot = false;
+                _hitSeries.Clear();
+                _cursor = null;
+                FormattedText empty = MakeText("没有可绘制的数据", 12, new SolidColorBrush(Color.FromRgb(0x98, 0xA5, 0xB6)), dpi);
+                dc.DrawText(empty, new Point((width - empty.Width) / 2, height / 2));
+                return;
+            }
+
+            Rect plot = new Rect(
+                MarginLeft,
+                MarginTop,
+                Math.Max(10, width - MarginLeft - MarginRight),
+                Math.Max(10, height - MarginTop - MarginBottom));
+
+            // 1) 全量范围
+            double min = double.MaxValue;
+            double max = double.MinValue;
+            double maxTime = 0;
+
+            foreach (ChartSeries series in list)
+            {
+                foreach (double y in series.Y)
+                {
+                    if (double.IsNaN(y) || double.IsInfinity(y)) continue;
+                    if (y < min) min = y;
+                    if (y > max) max = y;
+                }
+
+                if (series.X.Length > 0 && series.X[^1] > maxTime) maxTime = series.X[^1];
+            }
+
+            foreach (ChartMarker marker in markers)
+            {
+                if (marker.Time > maxTime) maxTime = marker.Time;
+            }
+
+            if (min == double.MaxValue)
+            {
+                min = 0;
+                max = 1;
+            }
+
+            if (max - min < 1e-9)
+            {
+                double pad = Math.Abs(max) * 0.1 + 1;
+                min -= pad;
+                max += pad;
+            }
+            else
+            {
+                double pad = (max - min) * 0.06;
+                min -= pad;
+                max += pad;
+            }
+
+            if (maxTime < 1e-6) maxTime = 1;
+
+            _autoMin = min;
+            _autoMax = max;
+            _autoMaxTime = maxTime;
+
+            // 2) 视口初始化 / 边界修正
+            if (!_viewValid)
+            {
+                _viewX0 = 0;
+                _viewXSpan = _autoMaxTime;
+                _viewYMin = _autoMin;
+                _viewYMax = _autoMax;
+                _viewValid = true;
+            }
+
+            ClampView();
+
+            double x0 = _viewX0;
+            double xSpan = _viewXSpan;
+            double yMin = _viewYMin;
+            double yMax = _viewYMax;
+
+            DrawGrid(dc, plot, x0, xSpan, yMin, yMax, dpi);
+            DrawAxisHighlight(dc, plot);
+            DrawLegend(dc, list, width, dpi);
+            DrawHint(dc, width, dpi);
+
+            // 曲线和事件线都裁剪在绘图区内：放大后超出量程的部分不会画到刻度带或卡片外面
+            dc.PushClip(new RectangleGeometry(plot));
+
+            foreach (ChartSeries series in list)
+            {
+                DrawSeries(dc, plot, series, x0, xSpan, yMin, yMax);
+            }
+
+            DrawMarkers(dc, plot, markers, x0, xSpan, dpi);
+
+            dc.Pop();
+
+            // 3) 供鼠标命中和读数使用
+            _plot = plot;
+            _hitSeries.Clear();
+            _hitSeries.AddRange(list);
+            _hasPlot = true;
+
+            if (_cursor is Point cursor && !_dragging)
+            {
+                DrawCrosshair(dc, plot, list, x0, xSpan, yMin, yMax, cursor, width, height, dpi);
+            }
+        }
+
+        /// <summary>把视口夹在数据范围内，避免缩放到空白区或翻出数据之外。</summary>
+        private void ClampView()
+        {
+            double minXSpan = Math.Max(_autoMaxTime / 2000.0, 0.001);
+            double maxXSpan = _autoMaxTime;
+
+            _viewXSpan = Math.Clamp(_viewXSpan, minXSpan, maxXSpan);
+
+            double maxX0 = Math.Max(0, _autoMaxTime - _viewXSpan);
+            _viewX0 = Math.Clamp(_viewX0, 0, maxX0);
+
+            double autoSpan = _autoMax - _autoMin;
+            double minYSpan = Math.Max(autoSpan / 2000.0, 1e-6);
+
+            _viewYMax = Math.Clamp(_viewYMax, _autoMin + minYSpan, _autoMax);
+            _viewYMin = Math.Clamp(_viewYMin, _autoMin, _viewYMax - minYSpan);
+        }
+
+        // ── 鼠标：滚轮缩放 / 左键拖动 / 双击复位 ─────────────────────────
+
+        protected override void OnMouseWheel(MouseWheelEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            if (!_hasPlot) return;
+
+            Point p = e.GetPosition(this);
+            HoverZone zone = ZoneAt(p);
+            if (zone == HoverZone.None) return;
+
+            double factor = e.Delta > 0 ? 0.8 : 1.25;
+
+            // 光标可能落在轴标签带上，锚点夹回绘图区内
+            double anchorX = Math.Clamp(p.X, _plot.Left, _plot.Right);
+            double anchorY = Math.Clamp(p.Y, _plot.Top, _plot.Bottom);
+
+            bool zoomX;
+            bool zoomY;
+
+            if (zone == HoverZone.XAxis)
+            {
+                // 鼠标在 X 轴（底部时间轴）上：只缩时间轴
+                zoomX = true;
+                zoomY = false;
+            }
+            else if (zone == HoverZone.YAxis)
+            {
+                // 鼠标在 Y 轴（左侧数值轴）上：只缩数值轴
+                zoomX = false;
+                zoomY = true;
+            }
+            else
+            {
+                // 绘图区内：默认缩时间轴，Ctrl 缩数值轴，Shift 两轴同时缩
+                ModifierKeys modifiers = Keyboard.Modifiers;
+                zoomY = modifiers.HasFlag(ModifierKeys.Control);
+                zoomX = !zoomY;
+                if (modifiers.HasFlag(ModifierKeys.Shift))
+                {
+                    zoomX = true;
+                    zoomY = true;
+                }
+            }
+
+            // 以光标位置为锚点缩放
+            if (zoomX)
+            {
+                double tAt = _viewX0 + (anchorX - _plot.Left) / _plot.Width * _viewXSpan;
+                double newXSpan = _viewXSpan * factor;
+                _viewX0 = tAt - (anchorX - _plot.Left) / _plot.Width * newXSpan;
+                _viewXSpan = newXSpan;
+            }
+
+            if (zoomY)
+            {
+                double yAt = _viewYMax - (anchorY - _plot.Top) / _plot.Height * (_viewYMax - _viewYMin);
+                double ySpan = (_viewYMax - _viewYMin) * factor;
+                _viewYMin = yAt - (anchorY - _plot.Top) / _plot.Height * ySpan;
+                _viewYMax = _viewYMin + ySpan;
+            }
+
+            ClampView();
+            e.Handled = true;
+            InvalidateVisual();
+        }
+
+        protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
+        {
+            base.OnMouseLeftButtonDown(e);
+            if (!_hasPlot) return;
+
+            Point p = e.GetPosition(this);
+            if (p.X < _plot.Left || p.X > _plot.Right || p.Y < _plot.Top || p.Y > _plot.Bottom) return;
+
+            if (e.ClickCount >= 2)
+            {
+                _viewValid = false; // 双击复位
+                _cursor = p;
+                e.Handled = true;
+                InvalidateVisual();
+                return;
+            }
+
+            _dragging = true;
+            _dragStart = p;
+            _dragX0 = _viewX0;
+            _dragYMin = _viewYMin;
+            _dragYSpan = _viewYMax - _viewYMin;
+            _cursor = null;
+            CaptureMouse();
+            Cursor = Cursors.Hand;
+            e.Handled = true;
+            InvalidateVisual();
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (!_hasPlot) return;
+
+            Point p = e.GetPosition(this);
+
+            if (_dragging)
+            {
+                double dx = (p.X - _dragStart.X) / _plot.Width * _viewXSpan;
+                double dy = (p.Y - _dragStart.Y) / _plot.Height * (_viewYMax - _viewYMin);
+
+                _viewX0 = _dragX0 - dx;
+                _viewYMin = _dragYMin + dy;
+                _viewYMax = _viewYMin + _dragYSpan;
+                ClampView();
+                InvalidateVisual();
+                return;
+            }
+
+            HoverZone zone = ZoneAt(p);
+            _hoverZone = zone;
+
+            if (zone == HoverZone.None)
+            {
+                ClearCursor();
+                return;
+            }
+
+            if (zone == HoverZone.Plot)
+            {
+                _cursor = p;
+                Cursor = Cursors.Cross;
+            }
+            else
+            {
+                _cursor = null;
+                Cursor = zone == HoverZone.XAxis ? Cursors.SizeWE : Cursors.SizeNS;
+            }
+
+            InvalidateVisual();
+        }
+
+        /// <summary>判断光标落在绘图区、X 轴带还是 Y 轴带。</summary>
+        private HoverZone ZoneAt(Point p)
+        {
+            // 底部时间轴（含刻度标签）
+            bool inXBand = p.X >= _plot.Left - 6 && p.X <= _plot.Right + 2
+                           && p.Y > _plot.Bottom - 1 && p.Y <= ActualHeight;
+
+            // 左侧数值轴（含刻度标签）
+            bool inYBand = p.X >= 0 && p.X < _plot.Left
+                           && p.Y >= _plot.Top - 6 && p.Y <= _plot.Bottom + 2;
+
+            if (inXBand && inYBand)
+            {
+                // 左下角重叠时按横向位置区分
+                return p.X < _plot.Left ? HoverZone.YAxis : HoverZone.XAxis;
+            }
+
+            if (inXBand) return HoverZone.XAxis;
+            if (inYBand) return HoverZone.YAxis;
+
+            bool inside = p.X >= _plot.Left && p.X <= _plot.Right
+                          && p.Y >= _plot.Top && p.Y <= _plot.Bottom;
+
+            return inside ? HoverZone.Plot : HoverZone.None;
+        }
+
+        protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
+        {
+            base.OnMouseLeftButtonUp(e);
+            if (!_dragging) return;
+
+            _dragging = false;
+            ReleaseMouseCapture();
+            Cursor = Cursors.Arrow;
+            e.Handled = true;
+            InvalidateVisual();
+        }
+
+        protected override void OnMouseLeave(MouseEventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (_dragging) return;
+            ClearCursor();
+        }
+
+        private void ClearCursor()
+        {
+            if (_cursor == null && _hoverZone == HoverZone.None) return;
+            _cursor = null;
+            _hoverZone = HoverZone.None;
+            Cursor = Cursors.Arrow;
+            InvalidateVisual();
+        }
+
+        /// <summary>轴高亮：光标在轴的标签带上时把该轴描粗。</summary>
+        private void DrawAxisHighlight(DrawingContext dc, Rect plot)
+        {
+            Pen pen = new Pen(new SolidColorBrush(Color.FromRgb(0x2F, 0x6F, 0xD0)), 2);
+
+            if (_hoverZone == HoverZone.XAxis)
+            {
+                dc.DrawLine(pen, new Point(plot.Left, plot.Bottom), new Point(plot.Right, plot.Bottom));
+            }
+            else if (_hoverZone == HoverZone.YAxis)
+            {
+                dc.DrawLine(pen, new Point(plot.Left, plot.Top), new Point(plot.Left, plot.Bottom));
+            }
+        }
+
+        private enum HoverZone
+        {
+            None,
+            Plot,
+            XAxis,
+            YAxis
+        }
+
+        // ── 绘制 ────────────────────────────────────────────────────────
+
+        private static void DrawGrid(
+            DrawingContext dc,
+            Rect plot,
+            double x0,
+            double xSpan,
+            double yMin,
+            double yMax,
+            double dpi)
+        {
+            Pen gridPen = new Pen(new SolidColorBrush(Color.FromRgb(0xEC, 0xF0, 0xF5)), 1);
+            Brush labelBrush = new SolidColorBrush(Color.FromRgb(0x76, 0x83, 0x9A));
+
+            double ySpan = yMax - yMin;
+
+            for (int i = 0; i <= 4; i++)
+            {
+                double y = plot.Bottom - plot.Height * i / 4.0;
+                dc.DrawLine(gridPen, new Point(plot.Left, y), new Point(plot.Right, y));
+
+                double value = yMin + ySpan * i / 4.0;
+                FormattedText label = MakeText(FormatValue(value, ySpan), 10.5, labelBrush, dpi);
+                dc.DrawText(label, new Point(plot.Left - label.Width - 6, y - label.Height / 2));
+            }
+
+            Pen axisPen = new Pen(new SolidColorBrush(Color.FromRgb(0xC8, 0xD2, 0xDF)), 1);
+            dc.DrawLine(axisPen, new Point(plot.Left, plot.Top), new Point(plot.Left, plot.Bottom));
+            dc.DrawLine(axisPen, new Point(plot.Left, plot.Bottom), new Point(plot.Right, plot.Bottom));
+
+            string timeFormat = xSpan < 1 ? "0.###s" : xSpan < 10 ? "0.##s" : "0.#s";
+
+            for (int i = 0; i <= 5; i++)
+            {
+                double x = plot.Left + plot.Width * i / 5.0;
+                dc.DrawLine(gridPen, new Point(x, plot.Top), new Point(x, plot.Bottom));
+
+                FormattedText label = MakeText((x0 + xSpan * i / 5.0).ToString(timeFormat, CultureInfo.InvariantCulture), 10.5, labelBrush, dpi);
+                double lx = Math.Min(x - label.Width / 2, plot.Right - label.Width);
+                dc.DrawText(label, new Point(Math.Max(plot.Left, lx), plot.Bottom + 6));
+            }
+        }
+
+        private static void DrawSeries(
+            DrawingContext dc,
+            Rect plot,
+            ChartSeries series,
+            double x0,
+            double xSpan,
+            double yMin,
+            double yMax)
+        {
+            int count = series.X.Length;
+            if (count < 2) return;
+
+            double ySpan = yMax - yMin;
+            double x1 = x0 + xSpan;
+
+            int step = Math.Max(1, count / MaxPointsPerSeries);
+
+            StreamGeometry geometry = new StreamGeometry();
+            using (StreamGeometryContext ctx = geometry.Open())
+            {
+                bool started = false;
+                for (int i = 0; i < count; i += step)
+                {
+                    double tx = series.X[i];
+                    if (tx < x0 || tx > x1) continue;
+
+                    double px = plot.Left + (tx - x0) / xSpan * plot.Width;
+                    double py = plot.Bottom - (series.Y[i] - yMin) / ySpan * plot.Height;
+
+                    if (!started)
+                    {
+                        ctx.BeginFigure(new Point(px, py), false, false);
+                        started = true;
+                    }
+                    else
+                    {
+                        ctx.LineTo(new Point(px, py), true, false);
+                    }
+                }
+            }
+
+            if (geometry.IsEmpty()) return;
+
+            geometry.Freeze();
+            Pen pen = new Pen(series.Stroke, 1.6)
+            {
+                LineJoin = PenLineJoin.Round
+            };
+            dc.DrawGeometry(null, pen, geometry);
+        }
+
+        /// <summary>事件竖直虚线 + 顶部标签（测试失败 / 故障触发）。</summary>
+        private static void DrawMarkers(
+            DrawingContext dc,
+            Rect plot,
+            List<ChartMarker> markers,
+            double x0,
+            double xSpan,
+            double dpi)
+        {
+            if (markers.Count == 0) return;
+
+            List<Rect> placed = new List<Rect>(markers.Count);
+            double x1 = x0 + xSpan;
+
+            foreach (ChartMarker marker in markers.OrderBy(m => m.Time))
+            {
+                if (marker.Time < x0 || marker.Time > x1) continue;
+
+                double x = plot.Left + (marker.Time - x0) / xSpan * plot.Width;
+
+                Pen linePen = new Pen(marker.Stroke, 1.3)
+                {
+                    DashStyle = DashStyles.Dash
+                };
+                dc.DrawLine(linePen, new Point(x, plot.Top), new Point(x, plot.Bottom));
+
+                FormattedText text = MakeText($"{marker.Label} · {marker.Time:0.##}s", 10.5, marker.Stroke, dpi);
+                double boxWidth = text.Width + 10;
+                double boxHeight = text.Height + 6;
+
+                double boxX = x + 5;
+                if (boxX + boxWidth > plot.Right - 2)
+                {
+                    boxX = x - boxWidth - 5;
+                }
+
+                boxX = Math.Max(plot.Left + 2, boxX);
+
+                Rect box = new Rect(boxX, plot.Top + 3, boxWidth, boxHeight);
+                int guard = 0;
+                while (guard++ < 8 && placed.Any(p => p.IntersectsWith(box)))
+                {
+                    box = new Rect(box.X, box.Y + boxHeight + 2, boxWidth, boxHeight);
+                    if (box.Bottom > plot.Bottom - 2)
+                    {
+                        box = new Rect(box.X, plot.Top + 3, boxWidth, boxHeight);
+                    }
+                }
+
+                placed.Add(box);
+
+                dc.DrawRoundedRectangle(
+                    new SolidColorBrush(Color.FromArgb(0xF2, 0xFF, 0xFF, 0xFF)),
+                    new Pen(marker.Stroke, 1),
+                    box,
+                    3,
+                    3);
+                dc.DrawText(text, new Point(box.X + 5, box.Y + 2));
+            }
+        }
+
+        private void DrawHint(DrawingContext dc, double width, double dpi)
+        {
+            FormattedText hint = MakeText("X/Y 轴各自滚轮缩放 · 绘图区拖动平移 · 双击复位", 10, new SolidColorBrush(Color.FromRgb(0xA6, 0xB1, 0xC2)), dpi);
+            dc.DrawText(hint, new Point(Math.Max(12, width - hint.Width - 12), 5));
+        }
+
+        /// <summary>十字线 + 各曲线取样点 + 数值浮层。</summary>
+        private void DrawCrosshair(
+            DrawingContext dc,
+            Rect plot,
+            List<ChartSeries> list,
+            double x0,
+            double xSpan,
+            double yMin,
+            double yMax,
+            Point cursor,
+            double width,
+            double height,
+            double dpi)
+        {
+            double ySpan = yMax - yMin;
+            double t = x0 + (cursor.X - plot.Left) / plot.Width * xSpan;
+
+            Pen crossPen = new Pen(new SolidColorBrush(Color.FromRgb(0x9A, 0xA8, 0xBC)), 1)
+            {
+                DashStyle = DashStyles.Dash
+            };
+            dc.DrawLine(crossPen, new Point(cursor.X, plot.Top), new Point(cursor.X, plot.Bottom));
+
+            List<(ChartSeries Series, double Value)> samples = new List<(ChartSeries, double)>(list.Count);
+
+            foreach (ChartSeries series in list)
+            {
+                int index = FindNearestIndex(series.X, t);
+                if (index < 0) continue;
+
+                double value = series.Y[index];
+                double px = plot.Left + (series.X[index] - x0) / xSpan * plot.Width;
+                double py = plot.Bottom - (value - yMin) / ySpan * plot.Height;
+
+                if (px >= plot.Left - 1 && px <= plot.Right + 1 && py >= plot.Top - 1 && py <= plot.Bottom + 1)
+                {
+                    dc.DrawEllipse(series.Stroke, new Pen(new SolidColorBrush(Colors.White), 1.2), new Point(px, py), 3.2, 3.2);
+                }
+
+                samples.Add((series, value));
+            }
+
+            if (samples.Count == 0) return;
+
+            Brush labelBrush = new SolidColorBrush(Color.FromRgb(0x1B, 0x25, 0x33));
+            Brush valueBrush = new SolidColorBrush(Color.FromRgb(0x2F, 0x6F, 0xD0));
+
+            FormattedText header = MakeText($"t = {t:0.###} s", 11, new SolidColorBrush(Color.FromRgb(0x5A, 0x66, 0x77)), dpi);
+
+            List<(FormattedText Name, FormattedText Value, Brush Color)> rows =
+                new List<(FormattedText, FormattedText, Brush)>();
+
+            foreach (var sample in samples)
+            {
+                string shortName = sample.Series.Name;
+                int sep = shortName.LastIndexOf(" · ", StringComparison.Ordinal);
+                if (sep >= 0) shortName = shortName.Substring(sep + 3);
+
+                FormattedText name = MakeText(shortName, 11, labelBrush, dpi);
+                FormattedText val = MakeText(FormatValue(sample.Value, ySpan), 11.5, valueBrush, dpi);
+                rows.Add((name, val, sample.Series.Stroke));
+            }
+
+            double contentWidth = header.Width;
+            foreach (var row in rows)
+            {
+                contentWidth = Math.Max(contentWidth, 10 + row.Name.Width + 18 + row.Value.Width);
+            }
+
+            const double pad = 9;
+            const double headerHeight = 17;
+            const double rowHeight = 17;
+            double boxWidth = Math.Min(contentWidth + pad * 2, width - 12);
+            double boxHeight = headerHeight + rows.Count * rowHeight + pad;
+
+            double bx = cursor.X + 14;
+            double by = cursor.Y + 14;
+            if (bx + boxWidth > width - 6) bx = cursor.X - boxWidth - 14;
+            if (by + boxHeight > height - 6) by = cursor.Y - boxHeight - 14;
+            bx = Math.Max(6, bx);
+            by = Math.Max(6, by);
+
+            Rect box = new Rect(bx, by, boxWidth, boxHeight);
+            dc.DrawRoundedRectangle(
+                new SolidColorBrush(Color.FromArgb(0xF2, 0xFF, 0xFF, 0xFF)),
+                new Pen(new SolidColorBrush(Color.FromRgb(0xC8, 0xD2, 0xDF)), 1),
+                box,
+                5,
+                5);
+
+            dc.DrawText(header, new Point(bx + pad, by + 5));
+            dc.DrawLine(
+                new Pen(new SolidColorBrush(Color.FromRgb(0xE2, 0xE7, 0xEF)), 1),
+                new Point(bx + pad, by + headerHeight),
+                new Point(bx + boxWidth - pad, by + headerHeight));
+
+            double y = by + headerHeight + 2;
+            foreach (var row in rows)
+            {
+                dc.DrawRectangle(row.Color, null, new Rect(bx + pad, y + 5, 7, 7));
+                dc.DrawText(row.Name, new Point(bx + pad + 11, y));
+
+                double vx = bx + boxWidth - pad - row.Value.Width;
+                dc.DrawText(row.Value, new Point(vx, y));
+                y += rowHeight;
+            }
+        }
+
+        private static void DrawLegend(DrawingContext dc, List<ChartSeries> list, double width, double dpi)
+        {
+            double x = 12;
+            double y = 4;
+            const double rowHeight = 15;
+            int shown = 0;
+
+            foreach (ChartSeries series in list)
+            {
+                FormattedText text = MakeText(series.Name, 10.5, new SolidColorBrush(Color.FromRgb(0x5A, 0x66, 0x77)), dpi);
+                double itemWidth = 18 + text.Width;
+
+                if (x + itemWidth > width - 10)
+                {
+                    x = 12;
+                    y += rowHeight;
+                    if (y > 44)
+                    {
+                        break;
+                    }
+                }
+
+                dc.DrawRectangle(series.Stroke, null, new Rect(x, y + text.Height / 2 - 1.5, 14, 3));
+                dc.DrawText(text, new Point(x + 18, y));
+                x += itemWidth + 12;
+                shown++;
+            }
+
+            if (shown < list.Count)
+            {
+                FormattedText more = MakeText($"+{list.Count - shown} 条", 10.5, new SolidColorBrush(Color.FromRgb(0x98, 0xA5, 0xB6)), dpi);
+                dc.DrawText(more, new Point(x, y));
+            }
+        }
+
+        private static string FormatValue(double value, double span)
+        {
+            if (span >= 100) return value.ToString("F0", CultureInfo.InvariantCulture);
+            if (span >= 10) return value.ToString("F1", CultureInfo.InvariantCulture);
+            if (span >= 1) return value.ToString("F2", CultureInfo.InvariantCulture);
+            if (span >= 0.1) return value.ToString("F3", CultureInfo.InvariantCulture);
+            return value.ToString("F4", CultureInfo.InvariantCulture);
+        }
+
+        private static FormattedText MakeText(string text, double size, Brush brush, double dpi)
+        {
+            return new FormattedText(
+                text,
+                CultureInfo.CurrentCulture,
+                FlowDirection.LeftToRight,
+                new Typeface("Segoe UI"),
+                size,
+                brush,
+                dpi);
+        }
+
+        /// <summary>在升序 x 数组里找与目标最接近的下标。</summary>
+        private static int FindNearestIndex(double[] xs, double target)
+        {
+            int count = xs.Length;
+            if (count == 0) return -1;
+            if (count == 1) return 0;
+
+            int lo = 0;
+            int hi = count - 1;
+            while (lo < hi)
+            {
+                int mid = (lo + hi) / 2;
+                if (xs[mid] < target) lo = mid + 1;
+                else hi = mid;
+            }
+
+            if (lo > 0 && Math.Abs(xs[lo - 1] - target) <= Math.Abs(xs[lo] - target)) return lo - 1;
+            return lo;
+        }
+    }
+}

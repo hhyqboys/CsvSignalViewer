@@ -1,0 +1,317 @@
+using CsvSignalViewer.Models;
+using CsvSignalViewer.Mvvm;
+using CsvSignalViewer.Services;
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Windows.Media;
+
+namespace CsvSignalViewer.ViewModels
+{
+    /// <summary>主视图模型：左侧文件列表 + 右侧按单位分组的图表。</summary>
+    public sealed class MainViewModel : ObservableObject
+    {
+        /// <summary>曲线配色（按线序循环）。</summary>
+        private static readonly string[] Palette =
+        {
+            "#2F6FD0", "#E8590C", "#178FA0", "#8E44AD", "#DFA300", "#2E9E5B",
+            "#C0392B", "#4C6FA8", "#B36A00", "#0E7C86", "#7D3C98", "#5D6D7E"
+        };
+
+        private readonly IFolderPicker _folderPicker;
+        private string _logFolder = string.Empty;
+        private string _statusText = "等待加载";
+        private bool _isBusy;
+        private bool _suppressRebuild;
+        private int _rebuildVersion;
+
+        public MainViewModel(IFolderPicker folderPicker)
+        {
+            _folderPicker = folderPicker;
+
+            BrowseCommand = new RelayCommand(_ => Browse());
+            RefreshCommand = new RelayCommand(_ => RefreshAsync());
+            ClearAllCommand = new RelayCommand(_ => SetAllSelected(false));
+
+            LogFolder = ResolveDefaultFolder();
+            _ = RefreshAsync();
+        }
+
+        public ObservableCollection<CsvFileViewModel> Files { get; } = new ObservableCollection<CsvFileViewModel>();
+
+        public ObservableCollection<ChartGroupViewModel> Charts { get; } = new ObservableCollection<ChartGroupViewModel>();
+
+        public RelayCommand BrowseCommand { get; }
+
+        public RelayCommand RefreshCommand { get; }
+
+        public RelayCommand ClearAllCommand { get; }
+
+        /// <summary>CSV 所在目录。</summary>
+        public string LogFolder
+        {
+            get => _logFolder;
+            private set => SetProperty(ref _logFolder, value);
+        }
+
+        public string StatusText
+        {
+            get => _statusText;
+            private set => SetProperty(ref _statusText, value);
+        }
+
+        public bool IsBusy
+        {
+            get => _isBusy;
+            private set => SetProperty(ref _isBusy, value);
+        }
+
+        public string FileCountText => $"{Files.Count} 个文件";
+
+        /// <summary>默认目录：优先程序旁的 SampleData，其次本机实时数据目录，最后“文档”。</summary>
+        private static string ResolveDefaultFolder()
+        {
+            string exeDir = AppContext.BaseDirectory;
+            string sample = Path.Combine(exeDir, "SampleData");
+            if (Directory.Exists(sample)) return sample;
+
+            string projectSample = Path.GetFullPath(Path.Combine(exeDir, "..", "..", "..", "SampleData"));
+            if (Directory.Exists(projectSample)) return projectSample;
+
+            string realtime = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "TestingSoftware",
+                "RealtimeCsv");
+            if (Directory.Exists(realtime)) return realtime;
+
+            return Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        }
+
+        private void Browse()
+        {
+            string? folder = _folderPicker.PickFolder(LogFolder);
+            if (string.IsNullOrEmpty(folder)) return;
+
+            LogFolder = folder;
+            _ = RefreshAsync();
+        }
+
+        /// <summary>扫描目录下的 CSV 并重建列表（单选，默认勾选第一个文件）。</summary>
+        public async Task RefreshAsync()
+        {
+            if (IsBusy) return;
+            IsBusy = true;
+
+            try
+            {
+                Files.Clear();
+                Charts.Clear();
+
+                string folder = LogFolder;
+                StatusText = $"扫描：{folder}";
+
+                List<string> paths = await Task.Run(() =>
+                {
+                    if (!Directory.Exists(folder)) return new List<string>();
+                    List<string> list = Directory.EnumerateFiles(folder, "*.csv").ToList();
+                    list.Sort(StringComparer.OrdinalIgnoreCase);
+                    return list;
+                }).ConfigureAwait(true);
+
+                _suppressRebuild = true;
+                foreach (string path in paths)
+                {
+                    Files.Add(new CsvFileViewModel(path, OnFileSelectionChanged));
+                }
+
+                if (Files.Count > 0)
+                {
+                    Files[0].IsSelected = true;
+                }
+                _suppressRebuild = false;
+
+                OnPropertyChanged(nameof(FileCountText));
+
+                if (Files.Count == 0)
+                {
+                    StatusText = "目录里没有 *.csv 文件";
+                    return;
+                }
+
+                await RebuildChartsAsync().ConfigureAwait(true);
+            }
+            finally
+            {
+                IsBusy = false;
+            }
+        }
+
+        /// <summary>单选：勾选某一项时自动取消其它项的勾选；取消勾选则清空图表。</summary>
+        private void OnFileSelectionChanged(CsvFileViewModel item)
+        {
+            if (_suppressRebuild) return;
+
+            if (item.IsSelected)
+            {
+                _suppressRebuild = true;
+                foreach (CsvFileViewModel file in Files)
+                {
+                    if (!ReferenceEquals(file, item)) file.IsSelected = false;
+                }
+                _suppressRebuild = false;
+            }
+
+            _ = RebuildChartsAsync();
+        }
+
+        private void SetAllSelected(bool selected)
+        {
+            _suppressRebuild = true;
+            foreach (CsvFileViewModel file in Files)
+            {
+                file.IsSelected = selected;
+            }
+            _suppressRebuild = false;
+            _ = RebuildChartsAsync();
+        }
+
+        /// <summary>解析勾选的文件，按单位分组重建右侧图表。</summary>
+        public async Task RebuildChartsAsync()
+        {
+            if (_suppressRebuild) return;
+
+            int version = ++_rebuildVersion;
+            List<CsvFileViewModel> selected = Files.Where(f => f.IsSelected).ToList();
+
+            if (selected.Count == 0)
+            {
+                Charts.Clear();
+                StatusText = "未勾选文件";
+                return;
+            }
+
+            IsBusy = true;
+            StatusText = $"解析 {selected.Count} 个文件…";
+
+            try
+            {
+                List<(CsvFileViewModel File, ParsedCsv Data)> loaded = await Task.Run(() =>
+                {
+                    List<(CsvFileViewModel, ParsedCsv)> list = new List<(CsvFileViewModel, ParsedCsv)>();
+                    foreach (CsvFileViewModel file in selected)
+                    {
+                        try
+                        {
+                            list.Add((file, file.Load()));
+                        }
+                        catch (Exception)
+                        {
+                            // 单个文件解析失败不影响其它文件
+                        }
+                    }
+
+                    return list;
+                }).ConfigureAwait(true);
+
+                if (version != _rebuildVersion) return;
+
+                Dictionary<string, List<ChartSeries>> groups = new Dictionary<string, List<ChartSeries>>();
+                List<ChartMarker> markers = new List<ChartMarker>();
+                int seriesIndex = 0;
+
+                foreach (var item in loaded)
+                {
+                    CsvFileViewModel file = item.File;
+                    ParsedCsv data = item.Data;
+                    string label = data.Sn.Length > 0 ? data.Sn : file.FileName;
+
+                    // 事件标注：故障触发点（橙）+ 测试失败（红）
+                    if (data.FaultTime is double faultTime)
+                    {
+                        markers.Add(new ChartMarker(
+                            faultTime,
+                            data.FaultCode.Length > 0 ? $"故障触发 {data.FaultCode}" : "故障触发",
+                            MakeBrush("#D35400")));
+                    }
+
+                    if (data.FailureTime is double failureTime)
+                    {
+                        markers.Add(new ChartMarker(failureTime, "测试失败", MakeBrush("#C0392B")));
+                    }
+
+                    foreach (CsvSeriesData series in data.Series)
+                    {
+                        string unit = series.Unit.Length > 0 ? series.Unit : "无量纲";
+                        if (!groups.TryGetValue(unit, out List<ChartSeries>? list))
+                        {
+                            list = new List<ChartSeries>();
+                            groups[unit] = list;
+                        }
+
+                        list.Add(new ChartSeries(
+                            $"{label} · {series.Name}",
+                            MakeBrush(Palette[seriesIndex % Palette.Length]),
+                            series.X,
+                            series.Y));
+                        seriesIndex++;
+                    }
+                }
+
+                Charts.Clear();
+                foreach (KeyValuePair<string, List<ChartSeries>> pair in groups
+                             .OrderBy(g => UnitRank(g.Key))
+                             .ThenBy(g => g.Key, StringComparer.Ordinal))
+                {
+                    Charts.Add(new ChartGroupViewModel(
+                        pair.Key,
+                        new ObservableCollection<ChartSeries>(pair.Value),
+                        markers,
+                        $"{loaded.Count} 个文件 · {pair.Value.Count} 条曲线"));
+                }
+
+                int totalSeries = groups.Sum(g => g.Value.Count);
+                StatusText = $"已选 {selected.Count} 个文件，共 {Charts.Count} 个单位分组、{totalSeries} 条曲线";
+            }
+            finally
+            {
+                if (version == _rebuildVersion)
+                {
+                    IsBusy = false;
+                }
+            }
+        }
+
+        /// <summary>图表顺序：电流 → 转速 → 温度 → 其它 → 无量纲。</summary>
+        private static int UnitRank(string unit)
+        {
+            switch (unit)
+            {
+                case "A":
+                    return 0;
+                case "RPM":
+                    return 1;
+                case "℃":
+                    return 2;
+                case "无量纲":
+                    return 99;
+                default:
+                    return 10;
+            }
+        }
+
+        private static Brush MakeBrush(string hex)
+        {
+            object? parsed = ColorConverter.ConvertFromString(hex);
+            Color color = parsed is Color c ? c : Colors.SteelBlue;
+            SolidColorBrush brush = new SolidColorBrush(color);
+            brush.Freeze();
+            return brush;
+        }
+    }
+
+    /// <summary>文件夹选择对话框的抽象，保持 ViewModel 不直接依赖 UI。</summary>
+    public interface IFolderPicker
+    {
+        string? PickFolder(string initialFolder);
+    }
+}
+

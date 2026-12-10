@@ -1,0 +1,185 @@
+<Window x:Class="CsvSignalViewer.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="clr-namespace:CsvSignalViewer.Controls"
+        Title="信号绘图"
+        Width="1360"
+        Height="880"
+        MinWidth="960"
+        MinHeight="620"
+        Background="{StaticResource PageBackground}"
+        WindowStartupLocation="CenterScreen">
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!--  顶部：目录 + 操作  -->
+        <Border Grid.Row="0"
+                Margin="12,12,12,0"
+                Padding="12,10"
+                Background="{StaticResource PanelBackground}"
+                BorderBrush="{StaticResource PanelBorder}"
+                BorderThickness="1"
+                CornerRadius="8">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" Text="CSV 目录" />
+
+                <TextBox Grid.Column="1"
+                         Margin="10,0"
+                         Padding="8,5"
+                         VerticalContentAlignment="Center"
+                         IsReadOnly="True"
+                         Text="{Binding LogFolder, Mode=OneWay}" />
+
+                <StackPanel Grid.Column="2" Orientation="Horizontal">
+                    <Button Command="{Binding BrowseCommand}" Content="选择目录…" Style="{StaticResource FlatButton}" />
+                    <Button Margin="8,0,0,0" Command="{Binding RefreshCommand}" Content="刷新" Style="{StaticResource FlatButton}" />
+                    <Button Margin="8,0,0,0" Command="{Binding ClearAllCommand}" Content="取消选择" Style="{StaticResource FlatButton}" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!--  主体：左列表 / 右图表  -->
+        <Grid Grid.Row="1" Margin="12,10,12,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="340" />
+                <ColumnDefinition Width="10" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0"
+                    Background="{StaticResource PanelBackground}"
+                    BorderBrush="{StaticResource PanelBorder}"
+                    BorderThickness="1"
+                    CornerRadius="8">
+                <DockPanel Margin="10">
+                    <Grid DockPanel.Dock="Top" Margin="0,2,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock FontSize="15" FontWeight="Bold" Text="CSV 文件（单选）" />
+                        <TextBlock Grid.Column="1"
+                                   VerticalAlignment="Center"
+                                   FontSize="11"
+                                   Foreground="{StaticResource TextSecondary}"
+                                   Text="{Binding FileCountText}" />
+                    </Grid>
+
+                    <ListBox Background="Transparent"
+                             BorderThickness="0"
+                             ItemsSource="{Binding Files}"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem">
+                                <Setter Property="Padding" Value="0" />
+                                <Setter Property="Margin" Value="0" />
+                                <Setter Property="Background" Value="Transparent" />
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Border Margin="0,0,0,6"
+                                        Padding="8,6"
+                                        Background="#FBFCFE"
+                                        BorderBrush="#E3E8EF"
+                                        BorderThickness="1"
+                                        CornerRadius="6"
+                                        ToolTip="{Binding FilePath}">
+                                    <CheckBox HorizontalContentAlignment="Stretch"
+                                              IsChecked="{Binding IsSelected, Mode=TwoWay}">
+                                        <StackPanel>
+                                            <TextBlock FontSize="12.5"
+                                                       FontWeight="SemiBold"
+                                                       Text="{Binding Sn}"
+                                                       TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Margin="0,2,0,0"
+                                                       FontSize="11"
+                                                       Foreground="{StaticResource TextSecondary}"
+                                                       Text="{Binding FileName}"
+                                                       TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Margin="0,1,0,0"
+                                                       FontSize="11"
+                                                       Foreground="#98A5B6"
+                                                       Text="{Binding Status}" />
+                                        </StackPanel>
+                                    </CheckBox>
+                                </Border>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </Border>
+
+            <Border Grid.Column="2"
+                    Background="{StaticResource PanelBackground}"
+                    BorderBrush="{StaticResource PanelBorder}"
+                    BorderThickness="1"
+                    CornerRadius="8">
+                <ScrollViewer Margin="4" VerticalScrollBarVisibility="Auto">
+                    <ItemsControl ItemsSource="{Binding Charts}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Margin="8"
+                                        Padding="12"
+                                        Background="#FFFFFF"
+                                        BorderBrush="#E8EDF4"
+                                        BorderThickness="1"
+                                        CornerRadius="8">
+                                    <StackPanel>
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock FontSize="16" FontWeight="Bold" Text="{Binding Unit, StringFormat='单位：{0}'}" />
+                                            <TextBlock Margin="12,0,0,0"
+                                                       VerticalAlignment="Center"
+                                                       FontSize="11"
+                                                       Foreground="{StaticResource TextSecondary}"
+                                                       Text="{Binding Summary}" />
+                                        </StackPanel>
+                                        <ctrl:SeriesChart Height="250"
+                                                          Margin="0,8,0,0"
+                                                          Markers="{Binding Markers}"
+                                                          Series="{Binding Series}"
+                                                          Unit="{Binding Unit}" />
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </Border>
+        </Grid>
+
+        <!--  底部状态栏  -->
+        <Border Grid.Row="2"
+                Margin="12"
+                Padding="12,8"
+                Background="{StaticResource PanelBackground}"
+                BorderBrush="{StaticResource PanelBorder}"
+                BorderThickness="1"
+                CornerRadius="8">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource TextSecondary}" Text="{Binding StatusText}" />
+                <TextBlock Grid.Column="1"
+                           FontSize="12"
+                           Foreground="{StaticResource TextSecondary}"
+                           Text="解析中…"
+                           Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" />
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

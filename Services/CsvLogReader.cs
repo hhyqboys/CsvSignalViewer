@@ -56,6 +56,32 @@ namespace CsvSignalViewer.Services
 
         /// <summary>故障触发时的故障码文本，例如 0x0004。</summary>
         public string FaultCode { get; set; } = string.Empty;
+
+        /// <summary>
+        /// 电机状态区间（来自“电机状态”文本列，按取值变化切段）。
+        /// 旧文件没有该列时为空，图表不画状态轨道。
+        /// </summary>
+        public List<CsvStateSegment> MotorStates { get; } = new List<CsvStateSegment>();
+
+        /// <summary>数据行的最后时刻（秒，相对首帧），用于闭合最后一个状态区间。</summary>
+        public double LastTime { get; set; }
+    }
+
+    /// <summary>电机状态在一个时间段内保持不变的记录。</summary>
+    public sealed class CsvStateSegment
+    {
+        public CsvStateSegment(double start, double end, string state)
+        {
+            Start = start;
+            End = end;
+            State = state;
+        }
+
+        public double Start { get; }
+
+        public double End { get; }
+
+        public string State { get; }
     }
 
     /// <summary>CSV 里的一条事件记录。</summary>
@@ -84,7 +110,8 @@ namespace CsvSignalViewer.Services
         /// <summary>不参与绘图的元数据列。</summary>
         private static readonly HashSet<string> MetaColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "时间", "时间戳(ms)", "时间戳", "蓝牙地址", "SN", "事件", "详情", "帧号"
+            "时间", "时间戳(ms)", "时间戳", "蓝牙地址", "SN", "事件", "详情", "帧号",
+            "电机状态", "MotorState", "MOTOR_STATE"
         };
 
         public static ParsedCsv Load(string path)
@@ -103,6 +130,7 @@ namespace CsvSignalViewer.Services
             int historyIndex = FindIndex(headers, "历史故障码");
             int macIndex = FindIndex(headers, "蓝牙地址");
             int snIndex = FindIndex(headers, "SN");
+            int motorStateIndex = FindStateColumn(headers);
 
             List<ColumnInfo> columns = new List<ColumnInfo>();
             for (int i = 0; i < headers.Length; i++)
@@ -140,6 +168,9 @@ namespace CsvSignalViewer.Services
             long firstStamp = 0;
             bool firstStampSet = false;
             int rowCount = 0;
+
+            List<(double Time, string State)> stateSamples = new List<(double, string)>();
+            double lastFrameTime = 0;
 
             string? line;
             while ((line = reader.ReadLine()) != null)
@@ -209,6 +240,17 @@ namespace CsvSignalViewer.Services
 
                 if (!anyValue) continue;
                 rowCount++;
+                lastFrameTime = t;
+
+                // 电机状态是文本列（RUN / IDLE …），不参与数值绘图，单独按时间收集
+                if (motorStateIndex >= 0 && motorStateIndex < fields.Length)
+                {
+                    string stateText = fields[motorStateIndex].Trim();
+                    if (stateText.Length > 0)
+                    {
+                        stateSamples.Add((t, stateText));
+                    }
+                }
 
                 if (result.Sn.Length == 0 && snIndex >= 0 && snIndex < fields.Length)
                 {
@@ -222,6 +264,8 @@ namespace CsvSignalViewer.Services
             }
 
             result.FrameCount = rowCount;
+            result.LastTime = lastFrameTime;
+            BuildStateSegments(stateSamples, lastFrameTime, result.MotorStates);
 
             foreach (ColumnInfo column in columns)
             {
@@ -234,6 +278,56 @@ namespace CsvSignalViewer.Services
             }
 
             return result;
+        }
+
+        /// <summary>找“电机状态”文本列：兼容中文列名与 MOTOR_STATE / MotorState 写法。</summary>
+        private static int FindStateColumn(string[] headers)
+        {
+            for (int i = 0; i < headers.Length; i++)
+            {
+                string text = headers[i].Trim();
+                if (text.Length == 0) continue;
+
+                if (string.Equals(text, "电机状态", StringComparison.OrdinalIgnoreCase)) return i;
+                if (string.Equals(text, "MotorState", StringComparison.OrdinalIgnoreCase)) return i;
+                if (string.Equals(text, "MOTOR_STATE", StringComparison.OrdinalIgnoreCase)) return i;
+            }
+
+            return -1;
+        }
+
+        /// <summary>
+        /// 把逐帧的电机状态文本按“取值变化”压成时间段；最后一段延到文件末尾。
+        /// 连续重复的状态不会产生成百上千个区间，图上的轨道才不会碎成噪点。
+        /// </summary>
+        private static void BuildStateSegments(
+            List<(double Time, string State)> samples,
+            double lastTime,
+            List<CsvStateSegment> target)
+        {
+            if (samples.Count == 0) return;
+
+            double start = samples[0].Time;
+            string current = samples[0].State;
+
+            for (int i = 1; i < samples.Count; i++)
+            {
+                if (string.Equals(samples[i].State, current, StringComparison.Ordinal)) continue;
+
+                if (samples[i].Time > start)
+                {
+                    target.Add(new CsvStateSegment(start, samples[i].Time, current));
+                }
+
+                start = samples[i].Time;
+                current = samples[i].State;
+            }
+
+            double end = Math.Max(start, lastTime);
+            if (end > start)
+            {
+                target.Add(new CsvStateSegment(start, end, current));
+            }
         }
 
         private static int FindTimeColumn(string[] headers)

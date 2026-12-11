@@ -34,6 +34,13 @@ namespace CsvSignalViewer.Controls
             nameof(Bands), typeof(IEnumerable<ChartBand>), typeof(SeriesChart),
             new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender, OnDataChanged));
 
+        public static readonly DependencyProperty StateSegmentsProperty = DependencyProperty.Register(
+            nameof(StateSegments), typeof(IEnumerable<ChartStateSegment>), typeof(SeriesChart),
+            new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender, OnDataChanged));
+
+        /// <summary>底部状态轨道的高度（px）。</summary>
+        private const double StateTrackHeight = 15;
+
         // 数据全量范围（缩放/平移的边界）
         private double _autoMin;
         private double _autoMax;
@@ -84,6 +91,13 @@ namespace CsvSignalViewer.Controls
             set => SetValue(BandsProperty, value);
         }
 
+        /// <summary>电机状态区间（来自 CSV 的“电机状态”文本列），画成底部状态轨道。</summary>
+        public IEnumerable<ChartStateSegment>? StateSegments
+        {
+            get => (IEnumerable<ChartStateSegment>?)GetValue(StateSegmentsProperty);
+            set => SetValue(StateSegmentsProperty, value);
+        }
+
         private static void OnDataChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
         {
             // 换了数据就回到全量视图
@@ -109,6 +123,7 @@ namespace CsvSignalViewer.Controls
             List<ChartSeries> list = Series?.ToList() ?? new List<ChartSeries>();
             List<ChartMarker> markers = Markers?.ToList() ?? new List<ChartMarker>();
             List<ChartBand> bands = Bands?.ToList() ?? new List<ChartBand>();
+            List<ChartStateSegment> states = StateSegments?.ToList() ?? new List<ChartStateSegment>();
 
             if (list.Count == 0)
             {
@@ -151,6 +166,11 @@ namespace CsvSignalViewer.Controls
             foreach (ChartBand band in bands)
             {
                 if (band.End > maxTime) maxTime = band.End;
+            }
+
+            foreach (ChartStateSegment state in states)
+            {
+                if (state.End > maxTime) maxTime = state.End;
             }
 
             if (min == double.MaxValue)
@@ -211,8 +231,12 @@ namespace CsvSignalViewer.Controls
                 DrawSeries(dc, plot, series, x0, xSpan, yMin, yMax);
             }
 
-            // 任务标签画在曲线上方，避免被密集曲线盖住
-            DrawBandLabels(dc, plot, bands, x0, xSpan, dpi);
+            // 任务标签画在曲线上方，避免被密集曲线盖住；有状态轨道时整体上移，不压在轨道上
+            double bandLabelInset = states.Count > 0 ? StateTrackHeight + 2 : 0;
+            DrawBandLabels(dc, plot, bands, x0, xSpan, dpi, bandLabelInset);
+
+            // 电机状态轨道贴绘图区底边：按时间分段上色并写状态名，横向缩放后仍能对到具体时段
+            DrawStateTrack(dc, plot, states, x0, xSpan, dpi);
 
             DrawMarkers(dc, plot, markers, x0, xSpan, dpi);
 
@@ -226,7 +250,7 @@ namespace CsvSignalViewer.Controls
 
             if (_cursor is Point cursor && !_dragging)
             {
-                DrawCrosshair(dc, plot, list, bands, x0, xSpan, yMin, yMax, cursor, width, height, dpi);
+                DrawCrosshair(dc, plot, list, bands, states, x0, xSpan, yMin, yMax, cursor, width, height, dpi);
             }
         }
 
@@ -492,7 +516,8 @@ namespace CsvSignalViewer.Controls
             List<ChartBand> bands,
             double x0,
             double xSpan,
-            double dpi)
+            double dpi,
+            double bottomInset = 0)
         {
             if (bands.Count == 0 || xSpan <= 0) return;
 
@@ -520,7 +545,7 @@ namespace CsvSignalViewer.Controls
 
                 double boxWidth = label.Width + 8;
                 double boxX = px0 + Math.Max(0, (px1 - px0 - boxWidth) / 2);
-                Rect box = new Rect(boxX, plot.Bottom - label.Height - 5, boxWidth, label.Height + 2);
+                Rect box = new Rect(boxX, plot.Bottom - bottomInset - label.Height - 5, boxWidth, label.Height + 2);
 
                 dc.DrawRoundedRectangle(
                     new SolidColorBrush(Color.FromArgb(0xE8, 0xFF, 0xFF, 0xFF)),
@@ -529,6 +554,60 @@ namespace CsvSignalViewer.Controls
                     2,
                     2);
                 dc.DrawText(label, new Point(box.X + 4, box.Y + 1));
+            }
+        }
+
+        /// <summary>
+        /// 底部电机状态轨道：按时间把每段状态画成带色条块，块内写状态名（太窄只显示色块）。
+        /// 缩放/平移跟随 X 视口，因此任意时段都能对上具体状态。
+        /// </summary>
+        private static void DrawStateTrack(
+            DrawingContext dc,
+            Rect plot,
+            List<ChartStateSegment> states,
+            double x0,
+            double xSpan,
+            double dpi)
+        {
+            if (states.Count == 0 || xSpan <= 0) return;
+
+            double x1 = x0 + xSpan;
+            double top = plot.Bottom - StateTrackHeight;
+
+            // 轨道底衬：让状态块在白底/曲线密处都看得清
+            dc.DrawRectangle(
+                new SolidColorBrush(Color.FromArgb(0xF0, 0xF7, 0xF9, 0xFC)),
+                null,
+                new Rect(plot.Left, top, plot.Width, StateTrackHeight));
+
+            dc.DrawLine(
+                new Pen(new SolidColorBrush(Color.FromRgb(0xD7, 0xDF, 0xEA)), 1),
+                new Point(plot.Left, top),
+                new Point(plot.Right, top));
+
+            foreach (ChartStateSegment state in states)
+            {
+                double start = Math.Max(state.Start, x0);
+                double end = Math.Min(state.End, x1);
+                if (end <= start) continue;
+
+                double px0 = plot.Left + (start - x0) / xSpan * plot.Width;
+                double px1 = plot.Left + (end - x0) / xSpan * plot.Width;
+                double boxWidth = Math.Max(1, px1 - px0);
+
+                dc.DrawRectangle(state.Fill, null, new Rect(px0, top, boxWidth, StateTrackHeight));
+
+                // 段之间的分界：细竖线，便于看出状态切换点
+                dc.DrawLine(
+                    new Pen(state.Stroke, 1),
+                    new Point(px0, top),
+                    new Point(px0, top + StateTrackHeight));
+
+                FormattedText label = MakeText(state.State, 9, state.Stroke, dpi);
+                if (label.Width + 8 <= boxWidth)
+                {
+                    dc.DrawText(label, new Point(px0 + (boxWidth - label.Width) / 2, top + (StateTrackHeight - label.Height) / 2));
+                }
             }
         }
 
@@ -607,6 +686,7 @@ namespace CsvSignalViewer.Controls
             Rect plot,
             List<ChartSeries> list,
             List<ChartBand> bands,
+            List<ChartStateSegment> states,
             double x0,
             double xSpan,
             double yMin,
@@ -666,6 +746,21 @@ namespace CsvSignalViewer.Controls
                 ? MakeText(hoverBand.Detail, 10.5, hoverBand.Stroke, dpi)
                 : null;
 
+            // 当前时刻落在哪个电机状态段：显示状态名与持续时长，回看时段时不用再去数色块
+            ChartStateSegment? hoverState = null;
+            foreach (ChartStateSegment state in states)
+            {
+                if (t >= state.Start && t <= state.End)
+                {
+                    hoverState = state;
+                    break;
+                }
+            }
+
+            FormattedText? stateText = hoverState != null
+                ? MakeText($"电机状态 {hoverState.State} · {hoverState.Duration:0.0}s", 10.5, hoverState.Stroke, dpi)
+                : null;
+
             List<(FormattedText Name, FormattedText Value, Brush Color)> rows =
                 new List<(FormattedText, FormattedText, Brush)>();
 
@@ -686,6 +781,11 @@ namespace CsvSignalViewer.Controls
                 contentWidth = Math.Max(contentWidth, bandText.Width);
             }
 
+            if (stateText != null)
+            {
+                contentWidth = Math.Max(contentWidth, stateText.Width);
+            }
+
             foreach (var row in rows)
             {
                 contentWidth = Math.Max(contentWidth, 10 + row.Name.Width + 18 + row.Value.Width);
@@ -695,8 +795,9 @@ namespace CsvSignalViewer.Controls
             const double headerHeight = 17;
             const double bandHeight = 15;
             const double rowHeight = 17;
+            double infoHeight = (bandText != null ? bandHeight : 0) + (stateText != null ? bandHeight : 0);
             double boxWidth = Math.Min(contentWidth + pad * 2, width - 12);
-            double boxHeight = headerHeight + (bandText != null ? bandHeight : 0) + rows.Count * rowHeight + pad;
+            double boxHeight = headerHeight + infoHeight + rows.Count * rowHeight + pad;
 
             double bx = cursor.X + 14;
             double by = cursor.Y + 14;
@@ -714,17 +815,25 @@ namespace CsvSignalViewer.Controls
                 5);
 
             dc.DrawText(header, new Point(bx + pad, by + 5));
+
+            double infoY = by + 5 + headerHeight - 3;
             if (bandText != null)
             {
-                dc.DrawText(bandText, new Point(bx + pad, by + 5 + headerHeight - 3));
+                dc.DrawText(bandText, new Point(bx + pad, infoY));
+                infoY += bandHeight;
+            }
+
+            if (stateText != null)
+            {
+                dc.DrawText(stateText, new Point(bx + pad, infoY));
             }
 
             dc.DrawLine(
                 new Pen(new SolidColorBrush(Color.FromRgb(0xE2, 0xE7, 0xEF)), 1),
-                new Point(bx + pad, by + headerHeight + (bandText != null ? bandHeight : 0)),
-                new Point(bx + boxWidth - pad, by + headerHeight + (bandText != null ? bandHeight : 0)));
+                new Point(bx + pad, by + headerHeight + infoHeight),
+                new Point(bx + boxWidth - pad, by + headerHeight + infoHeight));
 
-            double y = by + headerHeight + (bandText != null ? bandHeight : 0) + 2;
+            double y = by + headerHeight + infoHeight + 2;
             foreach (var row in rows)
             {
                 dc.DrawRectangle(row.Color, null, new Rect(bx + pad, y + 5, 7, 7));

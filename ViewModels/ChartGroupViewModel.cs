@@ -11,12 +11,14 @@ namespace CsvSignalViewer.ViewModels
             ObservableCollection<ChartSeries> series,
             IReadOnlyList<ChartMarker> markers,
             IReadOnlyList<ChartBand> bands,
+            IReadOnlyList<ChartStateSegment> states,
             string summary)
         {
             Unit = unit;
             Series = series;
             Markers = markers;
             Bands = bands;
+            States = states;
             Summary = summary;
         }
 
@@ -33,5 +35,8 @@ namespace CsvSignalViewer.ViewModels
 
         /// <summary>任务区间色块（任务开始 / 任务结束配对）。</summary>
         public IReadOnlyList<ChartBand> Bands { get; }
+
+        /// <summary>电机状态区间（“电机状态”文本列按变化切段），画成底部状态轨道。</summary>
+        public IReadOnlyList<ChartStateSegment> States { get; }
     }
 }

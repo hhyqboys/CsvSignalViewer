@@ -220,6 +220,7 @@ namespace CsvSignalViewer.ViewModels
                 Dictionary<string, List<ChartSeries>> groups = new Dictionary<string, List<ChartSeries>>();
                 List<ChartMarker> markers = new List<ChartMarker>();
                 List<ChartBand> bands = new List<ChartBand>();
+                List<ChartStateSegment> states = new List<ChartStateSegment>();
 
                 foreach (var item in loaded)
                 {
@@ -243,6 +244,9 @@ namespace CsvSignalViewer.ViewModels
 
                     // 任务区间：把“任务开始 / 任务结束”事件成对拼成色块，让每个 Job 落在曲线的哪一段一眼可见
                     bands.AddRange(BuildTaskBands(data, loaded.Count > 1 ? label : string.Empty));
+
+                    // 电机状态：CSV 的“电机状态”文本列按变化切段，画成图表底部的状态轨道
+                    states.AddRange(BuildStateSegments(data, loaded.Count > 1 ? label : string.Empty));
 
                     foreach (CsvSeriesData series in data.Series)
                     {
@@ -272,7 +276,10 @@ namespace CsvSignalViewer.ViewModels
                         new ObservableCollection<ChartSeries>(pair.Value),
                         markers,
                         bands,
-                        $"{loaded.Count} 个文件 · {pair.Value.Count} 条曲线" + (bands.Count > 0 ? $" · {bands.Count} 个任务" : string.Empty)));
+                        states,
+                        $"{loaded.Count} 个文件 · {pair.Value.Count} 条曲线"
+                        + (bands.Count > 0 ? $" · {bands.Count} 个任务" : string.Empty)
+                        + (states.Count > 0 ? $" · {states.Count} 段电机状态" : string.Empty)));
                 }
 
                 int totalSeries = groups.Sum(g => g.Value.Count);
@@ -333,6 +340,60 @@ namespace CsvSignalViewer.ViewModels
 
                 default:
                     return text;
+            }
+        }
+
+        /// <summary>
+        /// 把 CSV 的“电机状态”文本列转成可绘制的状态区间；状态按类别分色，
+        /// 故障态（FAULT_NOW / FAULT_OVER）用红色，运行用绿色，其余用蓝/青/灰区分。
+        /// </summary>
+        private static List<ChartStateSegment> BuildStateSegments(ParsedCsv data, string fileLabel)
+        {
+            List<ChartStateSegment> segments = new List<ChartStateSegment>();
+
+            foreach (CsvStateSegment state in data.MotorStates)
+            {
+                string name = state.State.Trim();
+                if (name.Length == 0) continue;
+
+                (string stroke, string fill) = StateColors(name);
+                segments.Add(new ChartStateSegment(
+                    state.Start,
+                    state.End,
+                    name,
+                    MakeBrush(fill),
+                    MakeBrush(stroke)));
+            }
+
+            return segments;
+        }
+
+        /// <summary>电机状态的描边色 / 填充色（填充为同色低透明度，避免盖住曲线）。</summary>
+        private static (string Stroke, string Fill) StateColors(string state)
+        {
+            switch (state.ToUpperInvariant())
+            {
+                case "RUN":
+                    return ("#2FA84F", "#3C2FA84F");
+                case "FAULT_NOW":
+                case "FAULT_OVER":
+                    return ("#C0392B", "#3CC0392B");
+                case "IDLE":
+                    return ("#5A6677", "#335A6677");
+                case "ICL_WAIT":
+                case "WAIT_STOP":
+                    return ("#7A8797", "#2E7A8797");
+                case "STOP":
+                    return ("#8A6D3B", "#338A6D3B");
+                case "START":
+                case "CHARGING":
+                case "SWITCH_OVER":
+                    return ("#178FA0", "#33178FA0");
+                case "ALIGNMENT":
+                case "CALIBRATION":
+                    return ("#2F6FD0", "#332F6FD0");
+                default:
+                    return ("#7E57C2", "#337E57C2");
             }
         }
 

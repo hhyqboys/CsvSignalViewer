@@ -76,4 +76,38 @@ namespace CsvSignalViewer.Models
         /// <summary>该任务是否失败 / 手动停止（用红色系填充）。</summary>
         public bool Failed { get; }
     }
+
+    /// <summary>
+    /// 电机状态区间：CSV 的“电机状态”文本列在一段时间内保持不变，
+    /// 这里按变化点切成若干段，在图表底部画成一条状态轨道，便于按时间回看控制器状态。
+    /// </summary>
+    public sealed class ChartStateSegment
+    {
+        public ChartStateSegment(double start, double end, string state, Brush fill, Brush stroke)
+        {
+            Start = start;
+            End = end;
+            State = state;
+            Fill = fill;
+            Stroke = stroke;
+        }
+
+        /// <summary>该状态的起始时间（秒，相对首帧）。</summary>
+        public double Start { get; }
+
+        /// <summary>该状态的结束时间（秒）；最后一段延到文件末尾。</summary>
+        public double End { get; }
+
+        /// <summary>状态文字，例如 RUN / IDLE / FAULT_NOW。</summary>
+        public string State { get; }
+
+        /// <summary>轨道块填充色（按状态分色，故障态为红）。</summary>
+        public Brush Fill { get; }
+
+        /// <summary>文字与边框颜色。</summary>
+        public Brush Stroke { get; }
+
+        /// <summary>持续时间（秒）。</summary>
+        public double Duration => Math.Max(0, End - Start);
+    }
 }

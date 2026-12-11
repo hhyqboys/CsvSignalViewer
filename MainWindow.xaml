@@ -151,6 +151,7 @@
                                                           Bands="{Binding Bands}"
                                                           Markers="{Binding Markers}"
                                                           Series="{Binding Series}"
+                                                          StateSegments="{Binding States}"
                                                           Unit="{Binding Unit}" />
                                     </StackPanel>
                                 </Border>

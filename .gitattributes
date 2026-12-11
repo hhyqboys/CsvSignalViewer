@@ -1,0 +1,2 @@
+# 示例 CSV 按二进制处理：TestingSoftware 落盘是 CRLF + UTF-8 BOM，避免 git 转换字节原样保存
+SampleData/*.csv -text

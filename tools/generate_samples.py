@@ -117,8 +117,9 @@ def build(case, index, legacy=False):
         0, 0, 25, "0x0000", "0x0000", 0, 0, 37.0, 48.2)
 
     name = f"RT_{mac.replace(':', '')}_{sn}_{start.strftime('%Y%m%d_%H%M%S')}.csv"
-    with open(os.path.join(OUT_DIR, name), "w", encoding="utf-8", newline="") as fh:
-        fh.write("\n".join(lines) + "\n")
+    # TestingSoftware 落盘是 UTF-8 BOM + CRLF，示例保持同一种字节格式
+    with open(os.path.join(OUT_DIR, name), "w", encoding="utf-8-sig", newline="") as fh:
+        fh.write("\r\n".join(lines) + "\r\n")
     return name, len(lines) - 1
 
 

@@ -219,7 +219,6 @@ namespace CsvSignalViewer.ViewModels
 
                 Dictionary<string, List<ChartSeries>> groups = new Dictionary<string, List<ChartSeries>>();
                 List<ChartMarker> markers = new List<ChartMarker>();
-                int seriesIndex = 0;
 
                 foreach (var item in loaded)
                 {
@@ -250,12 +249,12 @@ namespace CsvSignalViewer.ViewModels
                             groups[unit] = list;
                         }
 
+                        // 配色按“组内线序”分配，保证同一张图里的曲线颜色两两不同
                         list.Add(new ChartSeries(
                             $"{label} · {series.Name}",
-                            MakeBrush(Palette[seriesIndex % Palette.Length]),
+                            MakeBrush(Palette[list.Count % Palette.Length]),
                             series.X,
                             series.Y));
-                        seriesIndex++;
                     }
                 }
 
@@ -284,7 +283,8 @@ namespace CsvSignalViewer.ViewModels
         }
 
         /// <summary>
-        /// 归一化单位：没有单位（空），或单位本身就写成 N/A、NA、-、— 的列，统一归入 “N/A” 一组。
+        /// 归一化单位：没有单位（空），或单位本身就写成 N/A、NA、-、— 的列，统一归入 “N/A” 一组；
+        /// 同义写法（A/安、V/VDC、RPM/r/min、℃/°C）合并成同一组，避免新旧版本 CSV 被拆成多张图。
         /// </summary>
         private static string NormalizeUnit(string? unit)
         {
@@ -299,22 +299,51 @@ namespace CsvSignalViewer.ViewModels
                 case "--":
                 case "—":
                     return NoUnit;
+
+                case "A":
+                case "AMP":
+                case "安":
+                case "安培":
+                    return "A";
+
+                // 母线电压(V)、电压(VDC) 等写法归入同一组
+                case "V":
+                case "VDC":
+                case "V[DC]":
+                case "V(DC)":
+                case "伏":
+                    return "V";
+
+                case "RPM":
+                case "R/MIN":
+                case "R/M":
+                case "转/分":
+                    return "RPM";
+
+                case "℃":
+                case "°C":
+                case "C°":
+                case "摄氏度":
+                    return "℃";
+
                 default:
                     return text;
             }
         }
 
-        /// <summary>图表顺序：电流 → 转速 → 温度 → 其它 → N/A（无单位）。</summary>
+        /// <summary>图表顺序：电流 → 电压 → 转速 → 温度 → 其它 → N/A（无单位）。</summary>
         private static int UnitRank(string unit)
         {
             switch (unit)
             {
                 case "A":
                     return 0;
-                case "RPM":
+                case "V":
                     return 1;
-                case "℃":
+                case "RPM":
                     return 2;
+                case "℃":
+                    return 3;
                 case NoUnit:
                     return 99;
                 default:

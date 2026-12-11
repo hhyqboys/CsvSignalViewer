@@ -179,8 +179,9 @@ namespace CsvSignalViewer.Controls
             double yMax = _viewYMax;
 
             DrawGrid(dc, plot, x0, xSpan, yMin, yMax, dpi);
-            DrawLegend(dc, list, width, dpi);
-            DrawHint(dc, width, dpi);
+            // 先算提示文字宽度，图例首行必须让开它，否则曲线多时文字会叠在一起
+            double hintWidth = DrawHint(dc, width, dpi);
+            DrawLegend(dc, list, width, dpi, hintWidth);
 
             // 曲线和事件线都裁剪在绘图区内：平移/复位时超出量程的部分不会画到刻度带或卡片外面
             dc.PushClip(new RectangleGeometry(plot));
@@ -491,10 +492,12 @@ namespace CsvSignalViewer.Controls
             }
         }
 
-        private void DrawHint(DrawingContext dc, double width, double dpi)
+        /// <summary>画出右上角的操作提示，返回它的宽度（供图例避让）。</summary>
+        private double DrawHint(DrawingContext dc, double width, double dpi)
         {
             FormattedText hint = MakeText("按住左键拖动平移 · 双击复位", 10, new SolidColorBrush(Color.FromRgb(0xA6, 0xB1, 0xC2)), dpi);
             dc.DrawText(hint, new Point(Math.Max(12, width - hint.Width - 12), 5));
+            return hint.Width;
         }
 
         /// <summary>十字线 + 各曲线取样点 + 数值浮层。</summary>
@@ -605,22 +608,29 @@ namespace CsvSignalViewer.Controls
             }
         }
 
-        private static void DrawLegend(DrawingContext dc, List<ChartSeries> list, double width, double dpi)
+        private static void DrawLegend(DrawingContext dc, List<ChartSeries> list, double width, double dpi, double hintWidth = 0)
         {
             double x = 12;
             double y = 4;
             const double rowHeight = 15;
             int shown = 0;
+            bool firstRow = true;
 
             foreach (ChartSeries series in list)
             {
                 FormattedText text = MakeText(series.Name, 10.5, new SolidColorBrush(Color.FromRgb(0x5A, 0x66, 0x77)), dpi);
                 double itemWidth = 18 + text.Width;
 
-                if (x + itemWidth > width - 10)
+                // 首行右侧有操作提示，可用宽度要减去它；换行后提示已在下方向上让开，可用整行
+                double rowLimit = firstRow
+                    ? Math.Max(180, width - 10 - hintWidth - 16)
+                    : width - 10;
+
+                if (x + itemWidth > rowLimit)
                 {
                     x = 12;
                     y += rowHeight;
+                    firstRow = false;
                     if (y > 44)
                     {
                         break;

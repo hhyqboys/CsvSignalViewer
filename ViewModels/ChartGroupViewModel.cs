@@ -10,11 +10,13 @@ namespace CsvSignalViewer.ViewModels
             string unit,
             ObservableCollection<ChartSeries> series,
             IReadOnlyList<ChartMarker> markers,
+            IReadOnlyList<ChartBand> bands,
             string summary)
         {
             Unit = unit;
             Series = series;
             Markers = markers;
+            Bands = bands;
             Summary = summary;
         }
 
@@ -28,5 +30,8 @@ namespace CsvSignalViewer.ViewModels
 
         /// <summary>该文件的事件标注（测试失败、故障触发）。</summary>
         public IReadOnlyList<ChartMarker> Markers { get; }
+
+        /// <summary>任务区间色块（任务开始 / 任务结束配对）。</summary>
+        public IReadOnlyList<ChartBand> Bands { get; }
     }
 }

@@ -219,6 +219,7 @@ namespace CsvSignalViewer.ViewModels
 
                 Dictionary<string, List<ChartSeries>> groups = new Dictionary<string, List<ChartSeries>>();
                 List<ChartMarker> markers = new List<ChartMarker>();
+                List<ChartBand> bands = new List<ChartBand>();
 
                 foreach (var item in loaded)
                 {
@@ -239,6 +240,9 @@ namespace CsvSignalViewer.ViewModels
                     {
                         markers.Add(new ChartMarker(failureTime, "测试失败", MakeBrush("#C0392B")));
                     }
+
+                    // 任务区间：把“任务开始 / 任务结束”事件成对拼成色块，让每个 Job 落在曲线的哪一段一眼可见
+                    bands.AddRange(BuildTaskBands(data, loaded.Count > 1 ? label : string.Empty));
 
                     foreach (CsvSeriesData series in data.Series)
                     {
@@ -267,7 +271,8 @@ namespace CsvSignalViewer.ViewModels
                         pair.Key,
                         new ObservableCollection<ChartSeries>(pair.Value),
                         markers,
-                        $"{loaded.Count} 个文件 · {pair.Value.Count} 条曲线"));
+                        bands,
+                        $"{loaded.Count} 个文件 · {pair.Value.Count} 条曲线" + (bands.Count > 0 ? $" · {bands.Count} 个任务" : string.Empty)));
                 }
 
                 int totalSeries = groups.Sum(g => g.Value.Count);
@@ -329,6 +334,102 @@ namespace CsvSignalViewer.ViewModels
                 default:
                     return text;
             }
+        }
+
+        /// <summary>
+        /// 把 CSV 里的“任务开始 / 任务结束”事件配成任务区间色块。
+        /// 事件顺序成对出现；未闭合的“任务开始”（任务失败后中断、文件刚好截断）延到文件末尾。
+        /// </summary>
+        private static List<ChartBand> BuildTaskBands(ParsedCsv data, string fileLabel)
+        {
+            List<ChartBand> bands = new List<ChartBand>();
+
+            double lastTime = 0;
+            foreach (CsvEvent ev in data.Events)
+            {
+                if (ev.Time > lastTime) lastTime = ev.Time;
+            }
+
+            foreach (CsvSeriesData series in data.Series)
+            {
+                if (series.X.Length > 0 && series.X[^1] > lastTime) lastTime = series.X[^1];
+            }
+
+            CsvEvent? open = null;
+            int index = 0;
+
+            foreach (CsvEvent ev in data.Events.OrderBy(e => e.Time))
+            {
+                if (string.Equals(ev.Name, "任务开始", StringComparison.Ordinal))
+                {
+                    if (open != null)
+                    {
+                        // 上一个任务没等到结束事件：按到本次开始为止计算
+                        bands.Add(MakeBand(open, null, ev.Time, index++, fileLabel));
+                    }
+
+                    open = ev;
+                    continue;
+                }
+
+                if (string.Equals(ev.Name, "任务结束", StringComparison.Ordinal))
+                {
+                    if (open == null) continue;
+                    bands.Add(MakeBand(open, ev, ev.Time, index++, fileLabel));
+                    open = null;
+                }
+            }
+
+            if (open != null)
+            {
+                bands.Add(MakeBand(open, null, lastTime, index, fileLabel));
+            }
+
+            return bands;
+        }
+
+        /// <summary>由一个“任务开始”事件（和可选的“任务结束”事件）构造任务色块。</summary>
+        private static ChartBand MakeBand(CsvEvent start, CsvEvent? end, double endTime, int index, string fileLabel)
+        {
+            string startDetail = start.Detail.Trim();
+            string taskName = startDetail;
+            int bracket = startDetail.IndexOf(']');
+            if (startDetail.StartsWith("[", StringComparison.Ordinal) && bracket > 0)
+            {
+                taskName = startDetail.Substring(bracket + 1).Trim();
+            }
+
+            string result = end == null ? "未结束" : "结束";
+            bool failed = false;
+            if (end != null)
+            {
+                if (end.Detail.Contains("失败", StringComparison.Ordinal))
+                {
+                    result = "失败";
+                    failed = true;
+                }
+                else if (end.Detail.Contains("手动停止", StringComparison.Ordinal))
+                {
+                    result = "手动停止";
+                    failed = true;
+                }
+                else
+                {
+                    result = "通过";
+                }
+            }
+
+            double duration = Math.Max(0, endTime - start.Time);
+            string label = startDetail.Length > 0 ? startDetail : taskName;
+            string detail = string.IsNullOrEmpty(fileLabel)
+                ? $"{taskName} · {result} · {duration:0.0}s"
+                : $"{fileLabel} · {taskName} · {result} · {duration:0.0}s";
+
+            // 相邻任务交替用蓝/青两种淡色区分；失败任务用淡红
+            string fill = failed ? "#1FC0392B" : (index % 2 == 0 ? "#142F6FD0" : "#14178FA0");
+            string stroke = failed ? "#B0341B1B" : (index % 2 == 0 ? "#802F6FD0" : "#78178FA0");
+
+            return new ChartBand(start.Time, Math.Max(start.Time, endTime), label, detail, MakeBrush(fill), MakeBrush(stroke), failed);
         }
 
         /// <summary>图表顺序：电流 → 电压 → 转速 → 温度 → 其它 → N/A（无单位）。</summary>

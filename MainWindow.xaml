@@ -148,6 +148,7 @@
                                         </StackPanel>
                                         <ctrl:SeriesChart Height="250"
                                                           Margin="0,8,0,0"
+                                                          Bands="{Binding Bands}"
                                                           Markers="{Binding Markers}"
                                                           Series="{Binding Series}"
                                                           Unit="{Binding Unit}" />

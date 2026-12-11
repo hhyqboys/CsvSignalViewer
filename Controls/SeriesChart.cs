@@ -30,6 +30,10 @@ namespace CsvSignalViewer.Controls
             nameof(Markers), typeof(IEnumerable<ChartMarker>), typeof(SeriesChart),
             new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender, OnDataChanged));
 
+        public static readonly DependencyProperty BandsProperty = DependencyProperty.Register(
+            nameof(Bands), typeof(IEnumerable<ChartBand>), typeof(SeriesChart),
+            new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender, OnDataChanged));
+
         // 数据全量范围（缩放/平移的边界）
         private double _autoMin;
         private double _autoMax;
@@ -73,6 +77,13 @@ namespace CsvSignalViewer.Controls
             set => SetValue(MarkersProperty, value);
         }
 
+        /// <summary>任务区间色块（来自 CSV 的“任务开始 / 任务结束”事件）。</summary>
+        public IEnumerable<ChartBand>? Bands
+        {
+            get => (IEnumerable<ChartBand>?)GetValue(BandsProperty);
+            set => SetValue(BandsProperty, value);
+        }
+
         private static void OnDataChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
         {
             // 换了数据就回到全量视图
@@ -97,6 +108,7 @@ namespace CsvSignalViewer.Controls
 
             List<ChartSeries> list = Series?.ToList() ?? new List<ChartSeries>();
             List<ChartMarker> markers = Markers?.ToList() ?? new List<ChartMarker>();
+            List<ChartBand> bands = Bands?.ToList() ?? new List<ChartBand>();
 
             if (list.Count == 0)
             {
@@ -134,6 +146,11 @@ namespace CsvSignalViewer.Controls
             foreach (ChartMarker marker in markers)
             {
                 if (marker.Time > maxTime) maxTime = marker.Time;
+            }
+
+            foreach (ChartBand band in bands)
+            {
+                if (band.End > maxTime) maxTime = band.End;
             }
 
             if (min == double.MaxValue)
@@ -186,10 +203,16 @@ namespace CsvSignalViewer.Controls
             // 曲线和事件线都裁剪在绘图区内：平移/复位时超出量程的部分不会画到刻度带或卡片外面
             dc.PushClip(new RectangleGeometry(plot));
 
+            // 任务区间色块画在曲线下面：一眼能看出每个 Job 覆盖哪段时间
+            DrawBands(dc, plot, bands, x0, xSpan);
+
             foreach (ChartSeries series in list)
             {
                 DrawSeries(dc, plot, series, x0, xSpan, yMin, yMax);
             }
+
+            // 任务标签画在曲线上方，避免被密集曲线盖住
+            DrawBandLabels(dc, plot, bands, x0, xSpan, dpi);
 
             DrawMarkers(dc, plot, markers, x0, xSpan, dpi);
 
@@ -203,7 +226,7 @@ namespace CsvSignalViewer.Controls
 
             if (_cursor is Point cursor && !_dragging)
             {
-                DrawCrosshair(dc, plot, list, x0, xSpan, yMin, yMax, cursor, width, height, dpi);
+                DrawCrosshair(dc, plot, list, bands, x0, xSpan, yMin, yMax, cursor, width, height, dpi);
             }
         }
 
@@ -431,6 +454,84 @@ namespace CsvSignalViewer.Controls
             dc.DrawGeometry(null, pen, geometry);
         }
 
+        /// <summary>任务区间底色 + 起止分隔线（画在曲线下方）。</summary>
+        private static void DrawBands(
+            DrawingContext dc,
+            Rect plot,
+            List<ChartBand> bands,
+            double x0,
+            double xSpan)
+        {
+            if (bands.Count == 0 || xSpan <= 0) return;
+
+            double x1 = x0 + xSpan;
+
+            foreach (ChartBand band in bands)
+            {
+                double start = Math.Max(band.Start, x0);
+                double end = Math.Min(band.End, x1);
+                if (end <= start) continue;
+
+                double px0 = plot.Left + (start - x0) / xSpan * plot.Width;
+                double px1 = plot.Left + (end - x0) / xSpan * plot.Width;
+
+                dc.DrawRectangle(band.Fill, null, new Rect(px0, plot.Top, Math.Max(1, px1 - px0), plot.Height));
+
+                // 分界线：任务起点画实线，终点画淡线，区间相邻时不会糊成一片
+                dc.DrawLine(
+                    new Pen(band.Stroke, 1),
+                    new Point(px0, plot.Top),
+                    new Point(px0, plot.Bottom));
+            }
+        }
+
+        /// <summary>每个任务区间顶部的小标签（“3 产线配置”）；区间太窄只画序号。</summary>
+        private static void DrawBandLabels(
+            DrawingContext dc,
+            Rect plot,
+            List<ChartBand> bands,
+            double x0,
+            double xSpan,
+            double dpi)
+        {
+            if (bands.Count == 0 || xSpan <= 0) return;
+
+            double x1 = x0 + xSpan;
+
+            foreach (ChartBand band in bands)
+            {
+                double start = Math.Max(band.Start, x0);
+                double end = Math.Min(band.End, x1);
+                if (end <= start) continue;
+
+                double px0 = plot.Left + (start - x0) / xSpan * plot.Width;
+                double px1 = plot.Left + (end - x0) / xSpan * plot.Width;
+
+                string text = band.Label;
+                FormattedText label = MakeText(text, 10, band.Stroke, dpi);
+                if (label.Width + 8 > px1 - px0)
+                {
+                    // 区间太窄：退化成“序号”或“·”，避免文字糊成一条
+                    int closeBracket = text.IndexOf(']');
+                    string compact = closeBracket > 0 ? text.Substring(0, closeBracket + 1) : "·";
+                    label = MakeText(compact, 10, band.Stroke, dpi);
+                    if (label.Width + 6 > px1 - px0) continue;
+                }
+
+                double boxWidth = label.Width + 8;
+                double boxX = px0 + Math.Max(0, (px1 - px0 - boxWidth) / 2);
+                Rect box = new Rect(boxX, plot.Bottom - label.Height - 5, boxWidth, label.Height + 2);
+
+                dc.DrawRoundedRectangle(
+                    new SolidColorBrush(Color.FromArgb(0xE8, 0xFF, 0xFF, 0xFF)),
+                    null,
+                    box,
+                    2,
+                    2);
+                dc.DrawText(label, new Point(box.X + 4, box.Y + 1));
+            }
+        }
+
         /// <summary>事件竖直虚线 + 顶部标签（测试失败 / 故障触发）。</summary>
         private static void DrawMarkers(
             DrawingContext dc,
@@ -505,6 +606,7 @@ namespace CsvSignalViewer.Controls
             DrawingContext dc,
             Rect plot,
             List<ChartSeries> list,
+            List<ChartBand> bands,
             double x0,
             double xSpan,
             double yMin,
@@ -549,6 +651,21 @@ namespace CsvSignalViewer.Controls
 
             FormattedText header = MakeText($"t = {t:0.###} s", 11, new SolidColorBrush(Color.FromRgb(0x5A, 0x66, 0x77)), dpi);
 
+            // 鼠标落在哪个任务区间里：一并显示，便于对照曲线看是哪个 Job 的时段
+            ChartBand? hoverBand = null;
+            foreach (ChartBand band in bands)
+            {
+                if (t >= band.Start && t <= band.End)
+                {
+                    hoverBand = band;
+                    break;
+                }
+            }
+
+            FormattedText? bandText = hoverBand != null
+                ? MakeText(hoverBand.Detail, 10.5, hoverBand.Stroke, dpi)
+                : null;
+
             List<(FormattedText Name, FormattedText Value, Brush Color)> rows =
                 new List<(FormattedText, FormattedText, Brush)>();
 
@@ -564,6 +681,11 @@ namespace CsvSignalViewer.Controls
             }
 
             double contentWidth = header.Width;
+            if (bandText != null)
+            {
+                contentWidth = Math.Max(contentWidth, bandText.Width);
+            }
+
             foreach (var row in rows)
             {
                 contentWidth = Math.Max(contentWidth, 10 + row.Name.Width + 18 + row.Value.Width);
@@ -571,9 +693,10 @@ namespace CsvSignalViewer.Controls
 
             const double pad = 9;
             const double headerHeight = 17;
+            const double bandHeight = 15;
             const double rowHeight = 17;
             double boxWidth = Math.Min(contentWidth + pad * 2, width - 12);
-            double boxHeight = headerHeight + rows.Count * rowHeight + pad;
+            double boxHeight = headerHeight + (bandText != null ? bandHeight : 0) + rows.Count * rowHeight + pad;
 
             double bx = cursor.X + 14;
             double by = cursor.Y + 14;
@@ -591,12 +714,17 @@ namespace CsvSignalViewer.Controls
                 5);
 
             dc.DrawText(header, new Point(bx + pad, by + 5));
+            if (bandText != null)
+            {
+                dc.DrawText(bandText, new Point(bx + pad, by + 5 + headerHeight - 3));
+            }
+
             dc.DrawLine(
                 new Pen(new SolidColorBrush(Color.FromRgb(0xE2, 0xE7, 0xEF)), 1),
-                new Point(bx + pad, by + headerHeight),
-                new Point(bx + boxWidth - pad, by + headerHeight));
+                new Point(bx + pad, by + headerHeight + (bandText != null ? bandHeight : 0)),
+                new Point(bx + boxWidth - pad, by + headerHeight + (bandText != null ? bandHeight : 0)));
 
-            double y = by + headerHeight + 2;
+            double y = by + headerHeight + (bandText != null ? bandHeight : 0) + 2;
             foreach (var row in rows)
             {
                 dc.DrawRectangle(row.Color, null, new Rect(bx + pad, y + 5, 7, 7));

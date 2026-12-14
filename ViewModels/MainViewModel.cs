@@ -115,15 +115,20 @@ namespace CsvSignalViewer.ViewModels
                 List<string> paths = await Task.Run(() =>
                 {
                     if (!Directory.Exists(folder)) return new List<string>();
-                    List<string> list = Directory.EnumerateFiles(folder, "*.csv").ToList();
-                    list.Sort(StringComparer.OrdinalIgnoreCase);
-                    return list;
+                    return Directory.EnumerateFiles(folder, "*.csv").ToList();
                 }).ConfigureAwait(true);
 
+                // 按采集时间倒序：最新的测试记录排在最前；时间相同再按文件名排序。
+                List<CsvFileViewModel> items = paths
+                    .Select(path => new CsvFileViewModel(path, OnFileSelectionChanged))
+                    .OrderByDescending(item => item.Time)
+                    .ThenBy(item => item.FileName, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
                 _suppressRebuild = true;
-                foreach (string path in paths)
+                foreach (CsvFileViewModel item in items)
                 {
-                    Files.Add(new CsvFileViewModel(path, OnFileSelectionChanged));
+                    Files.Add(item);
                 }
 
                 if (Files.Count > 0)

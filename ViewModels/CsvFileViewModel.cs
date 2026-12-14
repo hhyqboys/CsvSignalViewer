@@ -1,12 +1,19 @@
 using CsvSignalViewer.Mvvm;
 using CsvSignalViewer.Services;
+using System;
 using System.IO;
+using System.Text.RegularExpressions;
 
 namespace CsvSignalViewer.ViewModels
 {
     /// <summary>左侧文件列表中的一项。</summary>
     public sealed class CsvFileViewModel : ObservableObject
     {
+        /// <summary>文件名末尾的采集时间：RT_{MAC}_{SN}_{yyyyMMdd}_{HHmmss}.csv。</summary>
+        private static readonly Regex NameTimePattern = new Regex(
+            @"(\d{8})_(\d{6})$",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
         private readonly Action<CsvFileViewModel> _selectionChanged;
         private readonly string _snFromName;
         private readonly string _macFromName;
@@ -24,11 +31,21 @@ namespace CsvSignalViewer.ViewModels
             string[] parts = FileName.Split('_');
             _macFromName = parts.Length > 1 ? parts[1] : string.Empty;
             _snFromName = parts.Length > 2 ? parts[2] : string.Empty;
+
+            Time = ResolveTime(path, FileName);
         }
 
         public string FilePath { get; }
 
         public string FileName { get; }
+
+        /// <summary>采集时间：取文件名里的时间戳，文件名不含时间时退回文件修改时间。</summary>
+        public DateTime Time { get; }
+
+        /// <summary>列表上显示的采集时间。</summary>
+        public string TimeText => Time == DateTime.MinValue
+            ? "采集时间未知"
+            : Time.ToString("yyyy-MM-dd HH:mm:ss");
 
         public string Sn => _data?.Sn ?? _snFromName;
 
@@ -62,6 +79,31 @@ namespace CsvSignalViewer.ViewModels
             OnPropertyChanged(nameof(Sn));
             OnPropertyChanged(nameof(Mac));
             return _data;
+        }
+
+        /// <summary>采集时间：优先文件名时间戳，其次文件修改时间，都取不到时返回 DateTime.MinValue。</summary>
+        private static DateTime ResolveTime(string path, string fileNameWithoutExtension)
+        {
+            Match match = NameTimePattern.Match(fileNameWithoutExtension);
+            if (match.Success
+                && DateTime.TryParseExact(
+                    $"{match.Groups[1].Value}_{match.Groups[2].Value}",
+                    "yyyyMMdd_HHmmss",
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None,
+                    out DateTime parsed))
+            {
+                return parsed;
+            }
+
+            try
+            {
+                return File.GetLastWriteTime(path);
+            }
+            catch (Exception)
+            {
+                return DateTime.MinValue;
+            }
         }
     }
 }

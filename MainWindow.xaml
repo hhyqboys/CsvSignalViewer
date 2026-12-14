@@ -68,7 +68,7 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock FontSize="15" FontWeight="Bold" Text="CSV 文件（单选）" />
+                        <TextBlock FontSize="15" FontWeight="Bold" Text="CSV 文件（单选 · 最新在前）" />
                         <TextBlock Grid.Column="1"
                                    VerticalAlignment="Center"
                                    FontSize="11"
@@ -107,7 +107,7 @@
                                             <TextBlock Margin="0,2,0,0"
                                                        FontSize="11"
                                                        Foreground="{StaticResource TextSecondary}"
-                                                       Text="{Binding FileName}"
+                                                       Text="{Binding TimeText}"
                                                        TextTrimming="CharacterEllipsis" />
                                             <TextBlock Margin="0,1,0,0"
                                                        FontSize="11"
